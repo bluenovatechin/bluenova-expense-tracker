@@ -1,0 +1,222 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg-app: #f4f3ef;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceae4;
+  --bg-sidebar: #ffffff;
+  --border-subtle: #d6d3cb;
+  --border-light: #e7e5df;
+  --text-heading: #1e1e1b;
+  --text-main: #2e2d29;
+  --text-secondary: #4a4843;
+  --text-muted: #5e5c56;
+  --primary: #2a56c6;
+  --primary-hover: #2145a3;
+  --primary-light: #eef2ff;
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #b91c1c;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #141517;
+  --bg-surface: #1c1d21;
+  --bg-subtle: #25272c;
+  --bg-sidebar: #18191d;
+  --border-subtle: #2e3038;
+  --border-light: #262830;
+  --text-heading: #f4f3ef;
+  --text-main: #e2e0da;
+  --text-secondary: #c5c2ba;
+  --text-muted: #98958d;
+  --primary: #5b84f0;
+  --primary-hover: #4771e0;
+  --primary-light: rgba(91, 132, 240, 0.14);
+}
+
+body {
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  font-family: var(--font-work-sans), "Work Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+h1, h2, h3, h4 {
+  color: var(--text-heading);
+  letter-spacing: -0.015em;
+}
+
+.num {
+  font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.eyebrow {
+  font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Harmonize warm paper palette across existing Tailwind surface/border utilities */
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] .bg-white\/95 {
+  background-color: var(--bg-surface) !important;
+}
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-50\/70,
+[data-theme="dark"] .bg-slate-100,
+[data-theme="dark"] .bg-\[\#faf9f6\] {
+  background-color: var(--bg-subtle) !important;
+}
+[data-theme="dark"] .border-slate-200,
+[data-theme="dark"] .border-slate-300 {
+  border-color: var(--border-subtle) !important;
+}
+[data-theme="dark"] .text-slate-900,
+[data-theme="dark"] .text-slate-800 {
+  color: var(--text-heading) !important;
+}
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-slate-600 {
+  color: var(--text-main) !important;
+}
+[data-theme="dark"] .text-slate-500 {
+  color: var(--text-muted) !important;
+}
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background-color: var(--bg-subtle);
+  color: var(--text-heading);
+  border-color: var(--border-subtle);
+}
+
+/* Warm editorial card, table, form & button polish across all pages */
+.border-slate-200,
+.border-slate-300 {
+  border-color: var(--border-subtle) !important;
+}
+.bg-slate-50,
+.bg-slate-50\/70,
+.bg-\[\#faf9f6\] {
+  background-color: var(--bg-subtle);
+}
+.bg-blue-600,
+.bg-blue-700 {
+  background-color: var(--primary);
+}
+.bg-blue-600:hover,
+.bg-blue-700:hover {
+  background-color: var(--primary-hover);
+}
+.text-blue-600,
+.text-blue-700 {
+  color: var(--primary);
+}
+
+table {
+  border-collapse: collapse;
+}
+thead th {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+tbody td {
+  border-bottom: 1px solid var(--border-light);
+}
+tbody tr:hover {
+  background-color: rgba(236, 234, 228, 0.45);
+}
+[data-theme="dark"] tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 2px var(--primary-light);
+}
+
+/* Mobile-friendly tables & modals */
+@media (max-width: 640px) {
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+}
+
+/* Warm editorial card & table polish */
+.bn-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+}
+
+/* BlueNova signature Hex-Bolt Loader */
+.bn-loader-svg {
+  overflow: visible;
+  filter: drop-shadow(0 6px 14px rgba(42, 86, 198, 0.2));
+}
+.bn-orbit-trace {
+  stroke-dasharray: 84 192;
+  stroke-dashoffset: 0;
+  animation: bn-orbit 1.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+.bn-hex-core {
+  transform-origin: 50px 50px;
+  animation: bn-breathe 2.2s ease-in-out infinite;
+}
+.bn-node {
+  fill: var(--primary, #2a56c6);
+  opacity: 0.25;
+  animation: bn-node-pulse 1.32s ease-in-out infinite;
+}
+.bn-bolt-pulse {
+  stroke-dasharray: 72;
+  stroke-dashoffset: 72;
+  animation: bn-bolt-draw 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.bn-sheen {
+  animation: bn-sheen-sweep 2.2s ease-in-out infinite;
+}
+
+@keyframes bn-orbit {
+  0% { stroke-dashoffset: 276; }
+  100% { stroke-dashoffset: 0; }
+}
+@keyframes bn-breathe {
+  0%, 100% { transform: scale(0.97); }
+  50% { transform: scale(1.02); }
+}
+@keyframes bn-node-pulse {
+  0%, 100% { opacity: 0.2; }
+  45% { opacity: 1; }
+}
+@keyframes bn-bolt-draw {
+  0% { stroke-dashoffset: 72; opacity: 0.2; }
+  45% { stroke-dashoffset: 0; opacity: 1; }
+  75% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -72; opacity: 0.2; }
+}
+@keyframes bn-sheen-sweep {
+  0% { transform: translateX(-45px) rotate(24deg); }
+  65%, 100% { transform: translateX(130px) rotate(24deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bn-orbit-trace, .bn-hex-core, .bn-node, .bn-bolt-pulse, .bn-sheen {
+    animation: none !important;
+  }
+  .bn-bolt-pulse { stroke-dashoffset: 0; opacity: 1; }
+}

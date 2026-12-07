@@ -1,0 +1,375 @@
+'use client';
+
+import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Plus, Users, UserPlus } from 'lucide-react';
+import { formatMoney } from '@/lib/format';
+import type { PayType, UserRole, WorkspaceSnapshot } from '@/types/domain';
+
+export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+  const router = useRouter();
+  const currency = snapshot.storeProfile.currency || 'INR';
+  const canManageTeams = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
+  const isAdmin = snapshot.currentUser.role === 'ADMIN';
+
+  const [teamName, setTeamName] = useState('');
+  const [teamDesc, setTeamDesc] = useState('');
+  const [teamColor, setTeamColor] = useState('#3B82F6');
+  const [savingTeam, setSavingTeam] = useState(false);
+
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<UserRole>('STAFF');
+  const [teamId, setTeamId] = useState('');
+  const [designation, setDesignation] = useState('');
+  const [payType, setPayType] = useState<PayType>('MONTHLY');
+  const [baseRate, setBaseRate] = useState('');
+  const [savingMember, setSavingMember] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function handleAddTeam(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingTeam(true);
+    setMsg('');
+    try {
+      const res = await fetch('/api/teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: teamName,
+          description: teamDesc,
+          color: teamColor,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to add team');
+      }
+      setTeamName('');
+      setTeamDesc('');
+      router.refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Error');
+    } finally {
+      setSavingTeam(false);
+    }
+  }
+
+  async function handleAddMember(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingMember(true);
+    setMsg('');
+    try {
+      const res = await fetch('/api/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          full_name: fullName,
+          email,
+          role,
+          team_id: teamId || null,
+          designation,
+          pay_type: payType,
+          base_rate: Number(baseRate) || 0,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to add member');
+      }
+      setFullName('');
+      setEmail('');
+      setDesignation('');
+      setBaseRate('');
+      router.refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Error');
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900">Teams & People</h2>
+        <p className="text-sm text-slate-500">
+          Organize office departments (Digital Marketing, Developers, Shooting, Video Editing) and staff pay rates.
+        </p>
+      </div>
+
+      {msg && (
+        <div className="rounded-lg bg-rose-50 border border-rose-200 px-4 py-2 text-sm text-rose-700">
+          {msg}
+        </div>
+      )}
+
+      {/* Teams Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {snapshot.teams.map((team) => {
+          const members = snapshot.profiles.filter((p) => p.team_id === team.id);
+          const teamSpend = snapshot.ledgerEntries
+            .filter((e) => e.team_id === team.id && e.type === 'DEBIT' && e.approval_status !== 'REJECTED')
+            .reduce((sum, e) => sum + Number(e.amount), 0);
+
+          return (
+            <div
+              key={team.id}
+              className="rounded-xl bg-white border border-slate-200 p-4 shadow-xs space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-3 w-3 rounded-full shrink-0"
+                    style={{ backgroundColor: team.color }}
+                  />
+                  <h3 className="font-semibold text-slate-900">{team.name}</h3>
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {members.length} member{members.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              {team.description && (
+                <p className="text-xs text-slate-500">{team.description}</p>
+              )}
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                <span className="text-slate-500">Logged Spend</span>
+                <span className="font-semibold text-slate-800">
+                  {formatMoney(teamSpend, currency)}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Add Team & Add Member Forms */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {canManageTeams && (
+          <form
+            onSubmit={handleAddTeam}
+            className="rounded-xl bg-white border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-slate-700" />
+              <h3 className="font-semibold text-slate-900">Add New Team</h3>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Team Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="e.g. Graphic Design / QA"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Description
+                </label>
+                <input
+                  type="text"
+                  value={teamDesc}
+                  onChange={(e) => setTeamDesc(e.target.value)}
+                  placeholder="Scope of work"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Color Tag
+                </label>
+                <input
+                  type="color"
+                  value={teamColor}
+                  onChange={(e) => setTeamColor(e.target.value)}
+                  className="h-9 w-16 rounded border border-slate-300 p-1"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingTeam}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              {savingTeam ? 'Adding...' : 'Create Team'}
+            </button>
+          </form>
+        )}
+
+        {isAdmin && (
+          <form
+            onSubmit={handleAddMember}
+            className="rounded-xl bg-white border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2">
+              <UserPlus className="h-4 w-4 text-slate-700" />
+              <h3 className="font-semibold text-slate-900">Add Team Member</h3>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="e.g. Priya Sharma"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="priya@company.com"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Team
+                </label>
+                <select
+                  value={teamId}
+                  onChange={(e) => setTeamId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Unassigned</option>
+                  {snapshot.teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  RBAC Role
+                </label>
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="STAFF">STAFF</option>
+                  <option value="MANAGER">MANAGER</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Pay Type
+                </label>
+                <select
+                  value={payType}
+                  onChange={(e) => setPayType(e.target.value as PayType)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="MONTHLY">Monthly Salary</option>
+                  <option value="HOURLY">Hourly Rate</option>
+                  <option value="PER_PROJECT">Per Project / Shoot</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Base Rate ({currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={baseRate}
+                  onChange={(e) => setBaseRate(e.target.value)}
+                  placeholder="35000"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Designation
+                </label>
+                <input
+                  type="text"
+                  value={designation}
+                  onChange={(e) => setDesignation(e.target.value)}
+                  placeholder="e.g. Performance Marketer / Video Editor"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingMember}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              {savingMember ? 'Adding...' : 'Add Member'}
+            </button>
+          </form>
+        )}
+      </div>
+
+      {/* Members Table */}
+      <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-slate-900 text-sm">
+          Team Directory ({snapshot.profiles.length})
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                <th className="py-3 px-4">Member</th>
+                <th className="py-3 px-4">Team</th>
+                <th className="py-3 px-4">Role</th>
+                <th className="py-3 px-4 text-right">Pay Rate</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {snapshot.profiles.map((m) => {
+                const team = snapshot.teams.find((t) => t.id === m.team_id);
+                return (
+                  <tr key={m.id}>
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-slate-900">{m.full_name}</p>
+                      <p className="text-xs text-slate-500">
+                        {m.designation || 'Team Member'} • {m.email}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4 text-slate-700">
+                      {team?.name || 'Unassigned'}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        {m.role}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right font-medium text-slate-800">
+                      {formatMoney(m.base_rate, currency)}{' '}
+                      <span className="text-xs text-slate-400">
+                        / {m.pay_type.toLowerCase()}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

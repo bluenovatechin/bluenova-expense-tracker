@@ -1,0 +1,908 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Filter,
+  Paperclip,
+  Plus,
+  Search,
+  Upload,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { formatFileSize, formatMoney } from '@/lib/format';
+import type {
+  CustomFieldDefinition,
+  EntryType,
+  LedgerEntry,
+  WorkspaceSnapshot,
+} from '@/types/domain';
+
+interface LedgerWorkspaceProps {
+  snapshot: WorkspaceSnapshot;
+}
+
+export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
+  const router = useRouter();
+  const currency = snapshot.storeProfile.currency || 'INR';
+  const canApprove = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
+
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | EntryType>('ALL');
+  const [teamFilter, setTeamFilter] = useState<string>('ALL');
+  const [approvalFilter, setApprovalFilter] = useState<string>('ALL');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+
+  // Form State
+  const [entryType, setEntryType] = useState<EntryType>('DEBIT');
+  const [title, setTitle] = useState('');
+  const [amount, setAmount] = useState('');
+  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [categoryId, setCategoryId] = useState('');
+  const [paymentMode, setPaymentMode] = useState('UPI');
+  const [accountName, setAccountName] = useState('Company Bank');
+  const [isOverhead, setIsOverhead] = useState(false);
+  const [clientId, setClientId] = useState('');
+  const [projectId, setProjectId] = useState('');
+  const [teamId, setTeamId] = useState('');
+  const [personId, setPersonId] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState<'PAID' | 'PENDING' | 'PARTIAL'>('PAID');
+  const [description, setDescription] = useState('');
+  const [customData, setCustomData] = useState<Record<string, unknown>>({});
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const availableCategories = useMemo(
+    () => snapshot.categories.filter((c) => c.type === entryType && c.is_active),
+    [snapshot.categories, entryType]
+  );
+
+  const activeCustomFields = useMemo(
+    () =>
+      snapshot.customFields.filter(
+        (f) =>
+          f.is_active &&
+          f.entity_scope === 'LEDGER_ENTRY' &&
+          (!f.category_id || f.category_id === categoryId)
+      ),
+    [snapshot.customFields, categoryId]
+  );
+
+  const filteredProjects = useMemo(
+    () =>
+      clientId
+        ? snapshot.projects.filter((p) => p.client_id === clientId)
+        : snapshot.projects,
+    [snapshot.projects, clientId]
+  );
+
+  const filteredEntries = useMemo(() => {
+    return snapshot.ledgerEntries.filter((entry) => {
+      if (typeFilter !== 'ALL' && entry.type !== typeFilter) return false;
+      if (teamFilter !== 'ALL' && entry.team_id !== teamFilter) return false;
+      if (approvalFilter !== 'ALL' && entry.approval_status !== approvalFilter) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay = `${entry.title} ${entry.description || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [snapshot.ledgerEntries, typeFilter, teamFilter, approvalFilter, search]);
+
+  const totals = useMemo(() => {
+    let credits = 0;
+    let debits = 0;
+    let pendingApprovals = 0;
+    for (const e of snapshot.ledgerEntries) {
+      if (e.approval_status === 'REJECTED') continue;
+      if (e.type === 'CREDIT') credits += Number(e.amount);
+      if (e.type === 'DEBIT') debits += Number(e.amount);
+      if (e.approval_status === 'SUBMITTED') pendingApprovals += 1;
+    }
+    return { credits, debits, net: credits - debits, pendingApprovals };
+  }, [snapshot.ledgerEntries]);
+
+  function openModal(defaultType: EntryType) {
+    setEntryType(defaultType);
+    const firstCat = snapshot.categories.find((c) => c.type === defaultType && c.is_active);
+    setCategoryId(firstCat?.id || '');
+    setTitle('');
+    setAmount('');
+    setDescription('');
+    setCustomData({});
+    setSelectedFile(null);
+    setErrorMsg('');
+    setIsModalOpen(true);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setErrorMsg('');
+
+    try {
+      const res = await fetch('/api/ledger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: entryType,
+          title,
+          amount: Number(amount),
+          entry_date: entryDate,
+          category_id: categoryId || null,
+          payment_mode: paymentMode,
+          account_name: accountName,
+          is_overhead: isOverhead,
+          client_id: isOverhead ? null : clientId || null,
+          project_id: isOverhead ? null : projectId || null,
+          team_id: teamId || null,
+          person_id: personId || null,
+          payment_status: paymentStatus,
+          description,
+          custom_data: customData,
+        }),
+      });
+
+      const created = await res.json();
+      if (!res.ok) {
+        throw new Error(created.error || 'Failed to save entry');
+      }
+
+      if (selectedFile) {
+        const fd = new FormData();
+        fd.append('file', selectedFile);
+        fd.append('ledgerEntryId', created.id);
+        if (projectId && !isOverhead) fd.append('projectId', projectId);
+        fd.append('folderHint', isOverhead ? 'overhead' : projectId || 'general');
+
+        const upRes = await fetch('/api/upload', { method: 'POST', body: fd });
+        if (!upRes.ok) {
+          const upErr = await upRes.json();
+          throw new Error(upErr.error || 'Entry saved, but receipt upload failed');
+        }
+      }
+
+      setIsModalOpen(false);
+      router.refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Something went wrong');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleApproval(entryId: string, status: 'APPROVED' | 'REJECTED') {
+    await fetch('/api/ledger', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entryId, approval_status: status }),
+    });
+    router.refresh();
+  }
+
+  function renderCustomFieldInput(field: CustomFieldDefinition) {
+    const val = customData[field.field_key];
+    const updateVal = (next: unknown) =>
+      setCustomData((prev) => ({ ...prev, [field.field_key]: next }));
+
+    if (field.field_type === 'SELECT') {
+      return (
+        <select
+          required={field.is_required}
+          value={String(val || '')}
+          onChange={(e) => updateVal(e.target.value)}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+        >
+          <option value="">Select {field.label}...</option>
+          {field.options.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
+    if (field.field_type === 'CHECKBOX') {
+      return (
+        <label className="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
+          <input
+            type="checkbox"
+            checked={Boolean(val)}
+            onChange={(e) => updateVal(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300"
+          />
+          <span>Yes</span>
+        </label>
+      );
+    }
+
+    const inputType =
+      field.field_type === 'NUMBER' || field.field_type === 'CURRENCY'
+        ? 'number'
+        : field.field_type === 'DATE'
+        ? 'date'
+        : 'text';
+
+    return (
+      <input
+        type={inputType}
+        step={field.field_type === 'CURRENCY' || field.field_type === 'NUMBER' ? 'any' : undefined}
+        required={field.is_required}
+        placeholder={field.placeholder || ''}
+        value={val === undefined || val === null ? '' : String(val)}
+        onChange={(e) =>
+          updateVal(
+            inputType === 'number' && e.target.value !== ''
+              ? Number(e.target.value)
+              : e.target.value
+          )
+        }
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">
+            Credit / Debit Ledger
+          </h2>
+          <p className="text-sm text-slate-500">
+            Track client payments, team expenses, petrol, food, meetings & local receipts.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => openModal('CREDIT')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            Add Credit
+          </button>
+          <button
+            type="button"
+            onClick={() => openModal('DEBIT')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            Add Debit
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Total Credits (In)</span>
+            <ArrowDownLeft className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-emerald-700">
+            {formatMoney(totals.credits, currency)}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Total Debits (Out)</span>
+            <ArrowUpRight className="h-4 w-4 text-rose-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-rose-700">
+            {formatMoney(totals.debits, currency)}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Net Profit / Loss</span>
+            <FileText className="h-4 w-4 text-slate-500" />
+          </div>
+          <p
+            className={`mt-2 text-2xl font-bold ${
+              totals.net >= 0 ? 'text-slate-900' : 'text-rose-700'
+            }`}
+          >
+            {formatMoney(totals.net, currency)}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Pending Claims</span>
+            <Clock className="h-4 w-4 text-amber-500" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-amber-600">
+            {totals.pendingApprovals}
+          </p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="rounded-xl bg-white p-4 border border-slate-200 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search entries (petrol, shoot, client name...)"
+            className="w-full rounded-lg border border-slate-300 pl-9 pr-8 py-2 text-sm"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Filter className="h-4 w-4 text-slate-400 hidden sm:block" />
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as 'ALL' | EntryType)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+          >
+            <option value="ALL">All Types</option>
+            <option value="CREDIT">Credits Only</option>
+            <option value="DEBIT">Debits Only</option>
+          </select>
+
+          <select
+            value={teamFilter}
+            onChange={(e) => setTeamFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+          >
+            <option value="ALL">All Teams</option>
+            {snapshot.teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={approvalFilter}
+            onChange={(e) => setApprovalFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="APPROVED">Approved</option>
+            <option value="SUBMITTED">Pending Approval</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Ledger Table */}
+      <div className="rounded-xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-4">Date & Entry</th>
+                <th className="py-3 px-4">Category / Team</th>
+                <th className="py-3 px-4">Project / Overhead</th>
+                <th className="py-3 px-4">Custom Data & Bills</th>
+                <th className="py-3 px-4 text-right">Amount</th>
+                <th className="py-3 px-4 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filteredEntries.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-slate-500">
+                    No ledger entries match your filters.
+                  </td>
+                </tr>
+              ) : (
+                filteredEntries.map((entry: LedgerEntry) => {
+                  const category = snapshot.categories.find((c) => c.id === entry.category_id);
+                  const team = snapshot.teams.find((t) => t.id === entry.team_id);
+                  const project = snapshot.projects.find((p) => p.id === entry.project_id);
+                  const client = snapshot.clients.find((c) => c.id === entry.client_id);
+                  const attachments = snapshot.attachments.filter(
+                    (a) => a.ledger_entry_id === entry.id
+                  );
+                  const customEntries = Object.entries(entry.custom_data || {}).filter(
+                    ([, v]) => v !== '' && v !== null && v !== undefined
+                  );
+
+                  return (
+                    <tr key={entry.id} className="hover:bg-slate-50/70">
+                      <td className="py-3.5 px-4 align-top">
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                              entry.type === 'CREDIT'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {entry.type === 'CREDIT' ? (
+                              <ArrowDownLeft className="h-3.5 w-3.5" />
+                            ) : (
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                          <div>
+                            <p className="font-semibold text-slate-900">{entry.title}</p>
+                            <p className="text-xs text-slate-500">
+                              {entry.entry_date} • {entry.payment_mode} ({entry.account_name})
+                            </p>
+                            {entry.description && (
+                              <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
+                                {entry.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 align-top">
+                        <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                          {category?.name || 'Uncategorized'}
+                        </span>
+                        {team && (
+                          <p className="text-xs text-slate-500 mt-1">{team.name}</p>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-4 align-top">
+                        {entry.is_overhead ? (
+                          <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                            Office Overhead
+                          </span>
+                        ) : project ? (
+                          <div>
+                            <p className="text-xs font-semibold text-slate-800">
+                              {project.name}
+                            </p>
+                            {client && (
+                              <p className="text-xs text-slate-500">{client.name}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-4 align-top space-y-1">
+                        {customEntries.map(([k, v]) => (
+                          <div key={k} className="text-xs text-slate-600">
+                            <span className="font-medium text-slate-700">
+                              {k.replace(/_/g, ' ')}:
+                            </span>{' '}
+                            {String(v)}
+                          </div>
+                        ))}
+                        {attachments.map((att) => (
+                          <a
+                            key={att.id}
+                            href={`/api/files/${att.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                          >
+                            <Paperclip className="h-3 w-3" />
+                            {att.original_name} ({formatFileSize(att.size_bytes)})
+                          </a>
+                        ))}
+                        {customEntries.length === 0 && attachments.length === 0 && (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                        <span
+                          className={`font-bold ${
+                            entry.type === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {entry.type === 'CREDIT' ? '+' : '-'}
+                          {formatMoney(entry.amount, currency)}
+                        </span>
+                        <p className="text-[11px] text-slate-400">{entry.payment_status}</p>
+                      </td>
+
+                      <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            entry.approval_status === 'APPROVED'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : entry.approval_status === 'REJECTED'
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {entry.approval_status}
+                        </span>
+                        {canApprove && entry.approval_status === 'SUBMITTED' && (
+                          <div className="mt-1.5 flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleApproval(entry.id, 'APPROVED')}
+                              className="p-1 text-emerald-600 hover:bg-emerald-50 rounded"
+                              title="Approve"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleApproval(entry.id, 'REJECTED')}
+                              className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                              title="Reject"
+                            >
+                              <XCircle className="h-4 w-4" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add Credit / Debit Modal */}
+      {isModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ledger-modal-title"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+              <h3 id="ledger-modal-title" className="text-lg font-bold text-slate-900">
+                New {entryType === 'CREDIT' ? 'Credit (Money In)' : 'Debit (Money Out)'} Entry
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              {errorMsg && (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-sm text-rose-700">
+                  {errorMsg}
+                </div>
+              )}
+
+              {/* Credit / Debit Toggle */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEntryType('CREDIT');
+                    const first = snapshot.categories.find((c) => c.type === 'CREDIT');
+                    setCategoryId(first?.id || '');
+                  }}
+                  className={`py-2 rounded-md text-sm font-semibold transition-colors ${
+                    entryType === 'CREDIT'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  CREDIT (Money In)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEntryType('DEBIT');
+                    const first = snapshot.categories.find((c) => c.type === 'DEBIT');
+                    setCategoryId(first?.id || '');
+                  }}
+                  className={`py-2 rounded-md text-sm font-semibold transition-colors ${
+                    entryType === 'DEBIT'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  DEBIT (Money Out)
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Title / Purpose *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Petrol for Client Shoot / 50% Retainer Payment"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Amount ({currency}) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={entryDate}
+                    onChange={(e) => setEntryDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Select Category...</option>
+                    {availableCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Payment Mode
+                  </label>
+                  <select
+                    value={paymentMode}
+                    onChange={(e) => setPaymentMode(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Card">Card</option>
+                    <option value="Cheque">Cheque</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Account / Wallet
+                  </label>
+                  <input
+                    type="text"
+                    value={accountName}
+                    onChange={(e) => setAccountName(e.target.value)}
+                    placeholder="Company Bank / Petty Cash"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Payment Status
+                  </label>
+                  <select
+                    value={paymentStatus}
+                    onChange={(e) =>
+                      setPaymentStatus(e.target.value as 'PAID' | 'PENDING' | 'PARTIAL')
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="PAID">Paid</option>
+                    <option value="PENDING">Pending</option>
+                    <option value="PARTIAL">Partial</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Project vs Overhead */}
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={isOverhead}
+                    onChange={(e) => setIsOverhead(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  Mark as General Office Overhead (not tied to a client project)
+                </label>
+
+                {!isOverhead && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Client
+                      </label>
+                      <select
+                        value={clientId}
+                        onChange={(e) => {
+                          setClientId(e.target.value);
+                          setProjectId('');
+                        }}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="">Select Client...</option>
+                        {snapshot.clients.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Project
+                      </label>
+                      <select
+                        value={projectId}
+                        onChange={(e) => setProjectId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="">Select Project...</option>
+                        {filteredProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Team / Department
+                    </label>
+                    <select
+                      value={teamId}
+                      onChange={(e) => setTeamId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Select Team...</option>
+                      {snapshot.teams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Team Member
+                    </label>
+                    <select
+                      value={personId}
+                      onChange={(e) => setPersonId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Select Person...</option>
+                      {snapshot.profiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.full_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Dynamic Custom Fields */}
+              {activeCustomFields.length > 0 && (
+                <div className="rounded-xl bg-blue-50/50 border border-blue-200 p-4 space-y-3">
+                  <p className="text-xs font-bold uppercase tracking-wider text-blue-800">
+                    Custom Fields
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {activeCustomFields.map((field) => (
+                      <div key={field.id}>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {field.label}
+                          {field.is_required ? ' *' : ''}
+                        </label>
+                        {renderCustomFieldInput(field)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Notes & Local Receipt Upload */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Notes / Description
+                </label>
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Optional details, invoice reference, or shoot notes..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Attach Receipt / Bill (Saved Locally to ./uploads)
+                </label>
+                <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600 hover:bg-slate-50 cursor-pointer">
+                  <Upload className="h-4 w-4 text-slate-400" />
+                  <span>
+                    {selectedFile
+                      ? `${selectedFile.name} (${formatFileSize(selectedFile.size)})`
+                      : 'Choose image or PDF receipt (max 15 MB)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*,.pdf,.csv"
+                    className="hidden"
+                    onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {submitting ? 'Saving...' : 'Save Entry'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
