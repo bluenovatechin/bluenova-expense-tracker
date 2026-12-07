@@ -24,9 +24,9 @@ next-env.d.ts
 *credentials*.json
 supabase/.temp/
 
-# Local data & uploaded receipts/bills
-uploads/
-data/
+# Local data & uploaded receipts/bills (root folders only)
+/uploads/
+/data/
 *.tsbuildinfo
 next-env.d.ts
 
