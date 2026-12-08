@@ -215,8 +215,57 @@ textarea:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bn-orbit-trace, .bn-hex-core, .bn-node, .bn-bolt-pulse, .bn-sheen {
+  .bn-orbit-trace, .bn-hex-core, .bn-node, .bn-bolt-pulse, .bn-sheen, .animate-fade-in, .animate-page-enter, .skeleton {
     animation: none !important;
   }
   .bn-bolt-pulse { stroke-dashoffset: 0; opacity: 1; }
+}
+
+/* Smooth page, section, and skeleton animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in {
+  animation: fadeIn 0.14s ease-out;
+}
+
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-page-enter {
+  animation: pageEnter 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes skeletonShimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+.skeleton {
+  display: inline-block;
+  height: 13px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--border-light) 50%, var(--bg-subtle) 75%);
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.4s ease-in-out infinite;
+}
+
+/* Touch ergonomics & hover-reveal row actions (aligned with HandleMyDesk) */
+@media (hover: hover) and (pointer: fine) {
+  .hover-reveal {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  tr:hover .hover-reveal,
+  .hover-reveal:focus,
+  .hover-reveal:focus-within {
+    opacity: 1;
+  }
+}
+@media (pointer: coarse) {
+  button, a, [role="button"], input, select {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
 }

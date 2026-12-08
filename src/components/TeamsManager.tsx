@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { Plus, Users, UserPlus, Wallet } from 'lucide-react';
 import { computePettyCashBalances } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
 import type { PayType, UserRole, WorkspaceSnapshot } from '@/types/domain';
 
 export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const router = useRouter();
+  const refreshWorkspace = useWorkspaceRefresh();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canManageTeams = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
   const isAdmin = snapshot.currentUser.role === 'ADMIN';
@@ -62,7 +62,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       }
       setTeamName('');
       setTeamDesc('');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -96,7 +96,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       setEmail('');
       setDesignation('');
       setBaseRate('');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -121,7 +121,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to record advance');
       setAdvAmount('');
       setAdvNotes('');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Error');
     } finally {

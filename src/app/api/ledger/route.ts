@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth-guard';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { broadcastWorkspaceChange } from '@/lib/events';
 import {
   archiveLedgerEntry,
   createLedgerEntry,
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
       entity_id: entry.id,
       summary: `Created ${entry.type}: ${entry.title} (${entry.amount})`,
     });
+    broadcastWorkspaceChange('ledger:create');
 
     return NextResponse.json(entry, { status: 201 });
   } catch (error) {
@@ -93,6 +95,7 @@ export async function PATCH(request: Request) {
       entity_id: body.entryId,
       summary: `Marked entry ${body.entryId} as ${body.approval_status}`,
     });
+    broadcastWorkspaceChange('ledger:approval');
 
     return NextResponse.json({ ok: true });
   } catch (error) {
@@ -130,6 +133,7 @@ export async function PUT(request: Request) {
       entity_id: body.id,
       summary: `Updated entry: ${body.title.trim()} (${body.amount})`,
     });
+    broadcastWorkspaceChange('ledger:update');
 
     return NextResponse.json({ ok: true });
   } catch (error) {
@@ -159,6 +163,7 @@ export async function DELETE(request: Request) {
       entity_id: id,
       summary: `Archived ledger entry ${id}`,
     });
+    broadcastWorkspaceChange('ledger:archive');
 
     return NextResponse.json({ ok: true });
   } catch (error) {

@@ -3,7 +3,7 @@ import { requireApiAuth } from '@/lib/auth-guard';
 
 export async function GET() {
   try {
-    const auth = await requireApiAuth();
+    const auth = await requireApiAuth(undefined, { fastRead: true });
     if (!auth.ok) return auth.response;
     return NextResponse.json(auth.snapshot);
   } catch (error) {

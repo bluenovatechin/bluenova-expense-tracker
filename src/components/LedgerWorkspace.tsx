@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
+import { clearDraft, loadDraft, saveDraft, useUnsavedGuard } from '@/lib/ux-safety';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -19,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatFileSize, formatMoney } from '@/lib/format';
+import { toast, undoable } from '@/components/ui';
 import type {
   CustomFieldDefinition,
   EntryType,
@@ -31,7 +33,7 @@ interface LedgerWorkspaceProps {
 }
 
 export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
-  const router = useRouter();
+  const refreshWorkspace = useWorkspaceRefresh();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canApprove = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
 
@@ -42,6 +44,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(20);
+  const [pendingArchiveIds, setPendingArchiveIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<LedgerEntry | null>(null);
 
@@ -94,6 +97,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
 
   const filteredEntries = useMemo(() => {
     return snapshot.ledgerEntries.filter((entry) => {
+      if (pendingArchiveIds.includes(entry.id)) return false;
       if (typeFilter !== 'ALL' && entry.type !== typeFilter) return false;
       if (teamFilter !== 'ALL' && entry.team_id !== teamFilter) return false;
       if (approvalFilter !== 'ALL' && entry.approval_status !== approvalFilter) return false;
@@ -126,17 +130,56 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     return { credits, debits, net: credits - debits, pendingApprovals };
   }, [snapshot.ledgerEntries]);
 
+  const isFormDirty = isModalOpen && (title.trim().length > 0 || amount.trim().length > 0);
+  useUnsavedGuard(isFormDirty);
+
+  useEffect(() => {
+    if (!isModalOpen || editingEntry) return;
+    if (!title && !amount && !description) return;
+    saveDraft('ledger_new', {
+      entryType,
+      title,
+      amount,
+      categoryId,
+      description,
+      isOverhead,
+    });
+  }, [isModalOpen, editingEntry, entryType, title, amount, categoryId, description, isOverhead]);
+
   function openModal(defaultType: EntryType) {
     setEditingEntry(null);
-    setEntryType(defaultType);
-    const firstCat = snapshot.categories.find((c) => c.type === defaultType && c.is_active);
-    setCategoryId(firstCat?.id || '');
-    setTitle('');
-    setAmount('');
+    const draft = loadDraft<{
+      entryType: EntryType;
+      title: string;
+      amount: string;
+      categoryId: string;
+      description: string;
+      isOverhead: boolean;
+    }>('ledger_new');
+
+    if (draft && (draft.title || draft.amount)) {
+      setEntryType(draft.entryType || defaultType);
+      setTitle(draft.title || '');
+      setAmount(draft.amount || '');
+      setCategoryId(
+        draft.categoryId ||
+          snapshot.categories.find((c) => c.type === defaultType && c.is_active)?.id ||
+          ''
+      );
+      setDescription(draft.description || '');
+      setIsOverhead(Boolean(draft.isOverhead));
+      toast.info('Restored unsaved draft');
+    } else {
+      setEntryType(defaultType);
+      const firstCat = snapshot.categories.find((c) => c.type === defaultType && c.is_active);
+      setCategoryId(firstCat?.id || '');
+      setTitle('');
+      setAmount('');
+      setDescription('');
+    }
     setTaxAmount('');
     setCurrencyCode(currency);
     setExchangeRate('1');
-    setDescription('');
     setCustomData({});
     setSelectedFile(null);
     setErrorMsg('');
@@ -184,7 +227,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
         });
         if (!res.ok) throw new Error((await res.json()).error || 'Failed to update entry');
         setIsModalOpen(false);
-        router.refresh();
+        await refreshWorkspace();
         return;
       }
 
@@ -232,8 +275,9 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
         }
       }
 
+      clearDraft('ledger_new');
       setIsModalOpen(false);
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
@@ -247,14 +291,28 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ entryId, approval_status: status }),
     });
-    router.refresh();
+    await refreshWorkspace();
   }
 
-  async function handleArchive(entryId: string) {
-    await fetch(`/api/ledger?id=${encodeURIComponent(entryId)}`, {
-      method: 'DELETE',
-    });
-    router.refresh();
+  function handleArchive(entryId: string) {
+    setPendingArchiveIds((prev) => [...prev, entryId]);
+    undoable(
+      'Ledger entry will be archived',
+      async () => {
+        const res = await fetch(`/api/ledger?id=${encodeURIComponent(entryId)}`, {
+          method: 'DELETE',
+        });
+        if (!res.ok) {
+          setPendingArchiveIds((prev) => prev.filter((id) => id !== entryId));
+          toast.error('Could not archive entry');
+          return;
+        }
+        toast.success('Entry archived');
+        await refreshWorkspace();
+      },
+      6000,
+      () => setPendingArchiveIds((prev) => prev.filter((id) => id !== entryId))
+    );
   }
 
   function renderCustomFieldInput(field: CustomFieldDefinition) {

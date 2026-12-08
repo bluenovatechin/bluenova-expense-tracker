@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { Building2, Check } from 'lucide-react';
+import { useUnsavedGuard } from '@/lib/ux-safety';
 import type { WorkspaceSnapshot } from '@/types/domain';
 
 export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const router = useRouter();
+  const refreshWorkspace = useWorkspaceRefresh();
   const isAdmin = snapshot.currentUser.role === 'ADMIN';
   const s = snapshot.storeProfile;
 
@@ -23,6 +24,13 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const isDirty =
+    businessName !== (s.business_name || '') ||
+    currency !== (s.currency || 'INR') ||
+    bankDetails !== (s.bank_details || '') ||
+    upiId !== (s.upi_id || '');
+  useUnsavedGuard(isDirty);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -51,7 +59,7 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
         throw new Error(err.error || 'Failed to update store profile');
       }
       setSavedMsg('Store profile saved.');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {

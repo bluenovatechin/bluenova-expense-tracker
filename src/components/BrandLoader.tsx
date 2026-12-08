@@ -1,27 +1,36 @@
+'use client';
+
 import React from 'react';
 
 export function BrandLoader({
   label = 'Loading BlueNova Expense...',
+  size = 'lg',
+  fullScreen = true,
+  inline = false,
 }: {
   label?: string;
+  size?: 'sm' | 'md' | 'lg';
+  fullScreen?: boolean;
+  inline?: boolean;
 }) {
   const uid = React.useId().replace(/:/g, '');
+  const px = size === 'sm' ? 36 : size === 'md' ? 56 : 80;
 
-  return (
+  const core = (
     <div
-      className="min-h-[70vh] flex flex-col items-center justify-center gap-4 p-6"
-      style={{ background: 'var(--bg-app)' }}
+      className={
+        inline
+          ? 'flex flex-col items-center justify-center gap-2.5 py-8 px-4 animate-fade-in'
+          : fullScreen
+            ? 'min-h-screen w-full flex flex-col items-center justify-center gap-4 p-6 animate-fade-in'
+            : 'w-full flex flex-col items-center justify-center gap-3 p-6 animate-fade-in'
+      }
+      style={fullScreen && !inline ? { background: 'var(--bg-app)' } : undefined}
       role="status"
       aria-live="polite"
     >
-      <div className="relative h-20 w-20 flex items-center justify-center">
-        <svg
-          viewBox="0 0 100 100"
-          width={80}
-          height={80}
-          className="bn-loader-svg"
-          aria-hidden="true"
-        >
+      <div className="relative flex items-center justify-center" style={{ width: px, height: px }}>
+        <svg viewBox="0 0 100 100" width={px} height={px} className="bn-loader-svg" aria-hidden="true">
           <defs>
             <linearGradient id={`bn-hex-${uid}`} x1="12%" y1="88%" x2="88%" y2="12%">
               <stop offset="0%" stopColor="#1640b8" />
@@ -43,7 +52,6 @@ export function BrandLoader({
             </clipPath>
           </defs>
 
-          {/* Outer orbital hexagon trace */}
           <polygon
             points="50,4 90,27 90,73 50,96 10,73 10,27"
             fill="none"
@@ -62,8 +70,14 @@ export function BrandLoader({
             strokeLinejoin="round"
           />
 
-          {/* 6 orbital corner nodes */}
-          {[[50, 4], [90, 27], [90, 73], [50, 96], [10, 73], [10, 27]].map(([cx, cy], idx) => (
+          {[
+            [50, 4],
+            [90, 27],
+            [90, 73],
+            [50, 96],
+            [10, 73],
+            [10, 27],
+          ].map(([cx, cy], idx) => (
             <circle
               key={idx}
               cx={cx}
@@ -74,7 +88,6 @@ export function BrandLoader({
             />
           ))}
 
-          {/* Core BlueNova Hexagon */}
           <g className="bn-hex-core">
             <polygon
               points="50,11 84,30.5 84,69.5 50,89 16,69.5 16,30.5"
@@ -94,7 +107,6 @@ export function BrandLoader({
                 transform="rotate(24 50 50)"
               />
             </g>
-            {/* Split white "B" */}
             <path
               d="M36 30 H52 C59 30 63 34 63 40 C63 43.5 61 46 58 47.5 L53 56 L47 45 L36 63 Z"
               fill="#ffffff"
@@ -105,7 +117,6 @@ export function BrandLoader({
               fill="#ffffff"
               opacity="0.96"
             />
-            {/* Signature "N" energy pulse bolt */}
             <path
               className="bn-bolt-pulse"
               d="M34 67 L47.5 44.5 L53.5 56.5 L64.5 37"
@@ -119,9 +130,13 @@ export function BrandLoader({
         </svg>
       </div>
 
-      <p className="text-sm font-semibold tracking-tight" style={{ color: 'var(--text-muted)' }}>
-        {label}
-      </p>
+      {label && (
+        <p className={size === 'sm' ? 'text-xs font-medium tracking-tight' : 'text-sm font-semibold tracking-tight'} style={{ color: 'var(--text-muted)' }}>
+          {label}
+        </p>
+      )}
     </div>
   );
+
+  return core;
 }

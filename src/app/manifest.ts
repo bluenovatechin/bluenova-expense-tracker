@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       'Multi-team agency & store expense tracker with Credit/Debit ledger, custom data types, and project profitability.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#0f172a',
-    theme_color: '#0f172a',
+    background_color: '#ffffff',
+    theme_color: '#2a56c6',
     orientation: 'portrait-primary',
     icons: [
       {
@@ -25,7 +25,13 @@ export default function manifest(): MetadataRoute.Manifest {
         purpose: 'any',
       },
       {
-        src: '/icons/icon-512.png',
+        src: '/icons/icon-maskable-192.png',
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+      {
+        src: '/icons/icon-maskable-512.png',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',

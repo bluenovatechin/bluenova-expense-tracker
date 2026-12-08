@@ -1,26 +1,79 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
+import { useRouter } from 'next/navigation';
+import { BrandLoader } from '@/components/BrandLoader';
+import { AppShell } from '@/components/AppShell';
 import type { WorkspaceSnapshot } from '@/types/domain';
 
-const WorkspaceContext = createContext<WorkspaceSnapshot | null>(null);
+interface WorkspaceContextValue {
+  snapshot: WorkspaceSnapshot;
+  refreshWorkspace: () => Promise<void>;
+}
 
-export function WorkspaceProvider({
-  initialSnapshot,
-  children,
-}: {
-  initialSnapshot: WorkspaceSnapshot;
-  children: React.ReactNode;
-}) {
-  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>(initialSnapshot);
+const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+const CACHE_KEY = 'bn_workspace_cache_v1';
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
+
+  const refreshWorkspace = useCallback(async () => {
+    try {
+      const res = await fetch('/api/workspace', { cache: 'no-store' });
+      if (res.status === 401) {
+        try {
+          sessionStorage.removeItem(CACHE_KEY);
+        } catch {}
+        router.replace('/login');
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as WorkspaceSnapshot;
+      setSnapshot(data);
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(data));
+      } catch {}
+    } catch {
+      // Keep cached snapshot if offline
+    }
+  }, [router]);
 
   useEffect(() => {
-    setSnapshot(initialSnapshot);
-  }, [initialSnapshot]);
+    try {
+      const cached = sessionStorage.getItem(CACHE_KEY);
+      if (cached) {
+        setSnapshot(JSON.parse(cached) as WorkspaceSnapshot);
+      }
+    } catch {}
+    void refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  if (!snapshot) {
+    return (
+      <BrandLoader
+        label="Loading BlueNova Expense..."
+        size="lg"
+        fullScreen
+      />
+    );
+  }
 
   return (
-    <WorkspaceContext.Provider value={snapshot}>
-      {children}
+    <WorkspaceContext.Provider value={{ snapshot, refreshWorkspace }}>
+      <AppShell
+        mode={snapshot.mode}
+        currentUser={snapshot.currentUser}
+        storeProfile={snapshot.storeProfile}
+      >
+        {children}
+      </AppShell>
     </WorkspaceContext.Provider>
   );
 }
@@ -30,5 +83,13 @@ export function useWorkspace(): WorkspaceSnapshot {
   if (!ctx) {
     throw new Error('useWorkspace must be used inside WorkspaceProvider');
   }
-  return ctx;
+  return ctx.snapshot;
+}
+
+export function useWorkspaceRefresh(): () => Promise<void> {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspaceRefresh must be used inside WorkspaceProvider');
+  }
+  return ctx.refreshWorkspace;
 }

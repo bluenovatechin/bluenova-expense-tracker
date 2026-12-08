@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { Plus, SlidersHorizontal, Tag } from 'lucide-react';
 import type { CustomFieldType, EntryType, WorkspaceSnapshot } from '@/types/domain';
 
 export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const router = useRouter();
+  const refreshWorkspace = useWorkspaceRefresh();
   const canManage = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
 
   const [catName, setCatName] = useState('');
@@ -37,7 +37,7 @@ export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot 
         throw new Error(err.error || 'Failed to add category');
       }
       setCatName('');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -79,7 +79,7 @@ export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot 
       setOptionsText('');
       setPlaceholder('');
       setIsRequired(false);
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {

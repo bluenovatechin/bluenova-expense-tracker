@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import {
   AlertTriangle,
   BellPlus,
@@ -20,7 +20,7 @@ import { formatMoney } from '@/lib/format';
 import type { BillingType, Project, WorkspaceSnapshot } from '@/types/domain';
 
 export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const router = useRouter();
+  const refreshWorkspace = useWorkspaceRefresh();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canManage = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
 
@@ -74,7 +74,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       setClientEmail('');
       setClientPhone('');
       setStorePlatform('');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -102,7 +102,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       setProjName('');
       setBudget('');
       setProjDesc('');
-      router.refresh();
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -130,12 +130,12 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       }),
     });
     setAllocNotes('');
-    router.refresh();
+    await refreshWorkspace();
   }
 
   async function handleDeleteAllocation(id: string) {
     await fetch(`/api/allocations?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    router.refresh();
+    await refreshWorkspace();
   }
 
   async function handleAddNote(e: React.FormEvent) {
@@ -151,7 +151,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       }),
     });
     setNoteContent('');
-    router.refresh();
+    await refreshWorkspace();
   }
 
   async function handleAddReminder(e: React.FormEvent) {
@@ -168,7 +168,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       }),
     });
     setRemTitle('');
-    router.refresh();
+    await refreshWorkspace();
   }
 
   function buildPaymentRequestMessage(project: Project) {
@@ -474,25 +474,45 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
               {/* 1. Payment Request Generator */}
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
                     <Send className="h-3.5 w-3.5" /> Ask Client for Payment
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyPaymentRequest(activeProject)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                  >
-                    {copiedMsg ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" /> Copied!
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" /> Copy WhatsApp / Email Message
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {(() => {
+                      const client = snapshot.clients.find((c) => c.id === activeProject.client_id);
+                      const digits = (client?.phone || '').replace(/\D/g, '');
+                      const msg = encodeURIComponent(buildPaymentRequestMessage(activeProject));
+                      const waUrl = digits
+                        ? `https://wa.me/${digits}?text=${msg}`
+                        : `https://wa.me/?text=${msg}`;
+                      return (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Send className="h-3.5 w-3.5" /> Send on WhatsApp
+                        </a>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPaymentRequest(activeProject)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                    >
+                      {copiedMsg ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" /> Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Copy Message
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <pre className="whitespace-pre-wrap text-xs text-slate-700 bg-white rounded-lg p-3 border border-emerald-100 font-sans">
                   {buildPaymentRequestMessage(activeProject)}

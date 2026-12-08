@@ -1,18 +1,20 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { Bell, CheckCircle2, Clock, Play, Plus, Repeat, Trash2 } from 'lucide-react';
 import { formatMoney } from '@/lib/format';
+import { toast, undoable } from '@/components/ui';
 import type { EntryType, Reminder, WorkspaceSnapshot } from '@/types/domain';
 
 export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const router = useRouter();
+  const refreshWorkspace = useWorkspaceRefresh();
   const [title, setTitle] = useState('');
   const [dueAt, setDueAt] = useState(() => new Date().toISOString().slice(0, 16));
   const [projectId, setProjectId] = useState('');
   const [repeatRule, setRepeatRule] = useState('');
   const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'DONE'>('PENDING');
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
   // Recurring Rules
@@ -27,6 +29,7 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
 
   const visibleReminders = useMemo(() => {
     return snapshot.reminders.filter((r) => {
+      if (pendingDeleteIds.includes(r.id)) return false;
       if (filter === 'PENDING') return r.status !== 'DONE';
       if (filter === 'DONE') return r.status === 'DONE';
       return true;
@@ -50,7 +53,7 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
       });
       setTitle('');
       setRepeatRule('');
-      router.refresh();
+      await refreshWorkspace();
     } finally {
       setSaving(false);
     }
@@ -68,12 +71,26 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: rem.id, status, due_at: nextDue }),
     });
-    router.refresh();
+    await refreshWorkspace();
   }
 
-  async function handleDelete(id: string) {
-    await fetch(`/api/reminders?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    router.refresh();
+  function handleDelete(id: string) {
+    setPendingDeleteIds((prev) => [...prev, id]);
+    undoable(
+      'Reminder will be deleted',
+      async () => {
+        const res = await fetch(`/api/reminders?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!res.ok) {
+          setPendingDeleteIds((prev) => prev.filter((x) => x !== id));
+          toast.error('Could not delete reminder');
+          return;
+        }
+        toast.success('Reminder deleted');
+        await refreshWorkspace();
+      },
+      6000,
+      () => setPendingDeleteIds((prev) => prev.filter((x) => x !== id))
+    );
   }
 
   async function handleCreateRule(e: React.FormEvent) {
@@ -92,14 +109,14 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
     });
     setRecTitle('');
     setRecAmount('');
-    router.refresh();
+    await refreshWorkspace();
   }
 
   async function handleRunDueRules() {
     setRunningRules(true);
     try {
       await fetch('/api/recurring', { method: 'PATCH' });
-      router.refresh();
+      await refreshWorkspace();
     } finally {
       setRunningRules(false);
     }

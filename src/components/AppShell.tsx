@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -11,6 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Database,
+  HelpCircle,
+  Languages,
   LayoutDashboard,
   Menu,
   Moon,
@@ -21,8 +23,12 @@ import {
   ShieldCheck,
   LogIn,
   LogOut,
+  Search,
 } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { NAV_LABELS, QUICK_HELP_TIPS, SHORT_LABELS, type AppLang } from '@/lib/i18n';
+import { useWorkspace, useWorkspaceRefresh } from '@/components/WorkspaceContext';
+import { ToastHost } from '@/components/ui';
 import type { Profile, StoreProfile, UserRole } from '@/types/domain';
 
 interface AppShellProps {
@@ -37,6 +43,7 @@ interface NavItem {
   label: string;
   shortLabel: string;
   group: string;
+  keyHint: string;
   icon: React.ComponentType<{ className?: string }>;
   roles: UserRole[];
   mobilePrimary?: boolean;
@@ -48,6 +55,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Ledger & Overview',
     shortLabel: 'Ledger',
     group: '',
+    keyHint: 'H',
     icon: LayoutDashboard,
     roles: ['ADMIN', 'MANAGER', 'STAFF'],
     mobilePrimary: true,
@@ -57,6 +65,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Clients & Projects',
     shortLabel: 'Projects',
     group: 'Operations',
+    keyHint: 'P',
     icon: Briefcase,
     roles: ['ADMIN', 'MANAGER'],
     mobilePrimary: true,
@@ -66,6 +75,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Analytics & P&L',
     shortLabel: 'P&L',
     group: 'Operations',
+    keyHint: 'A',
     icon: BarChart3,
     roles: ['ADMIN', 'MANAGER'],
     mobilePrimary: true,
@@ -75,6 +85,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Reminders',
     shortLabel: 'Alerts',
     group: 'Operations',
+    keyHint: 'R',
     icon: Bell,
     roles: ['ADMIN', 'MANAGER', 'STAFF'],
     mobilePrimary: true,
@@ -84,6 +95,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Teams & People',
     shortLabel: 'Teams',
     group: 'System',
+    keyHint: 'T',
     icon: Users,
     roles: ['ADMIN', 'MANAGER', 'STAFF'],
   },
@@ -92,6 +104,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Custom Data Types',
     shortLabel: 'Fields',
     group: 'System',
+    keyHint: 'F',
     icon: SlidersHorizontal,
     roles: ['ADMIN', 'MANAGER'],
   },
@@ -100,6 +113,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Store Profile',
     shortLabel: 'Store',
     group: 'System',
+    keyHint: 'S',
     icon: Building2,
     roles: ['ADMIN'],
   },
@@ -113,10 +127,41 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const workspace = useWorkspace();
+  const refreshWorkspace = useWorkspaceRefresh();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [lang, setLang] = useState<AppLang>('en');
+  const [helpOpen, setHelpOpen] = useState(false);
   const [switchingRole, setSwitchingRole] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState('');
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickQuery('');
+        setQuickOpen((o) => !o);
+        return;
+      }
+      if (e.key === 'Escape' && quickOpen) {
+        setQuickOpen(false);
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const match = NAV_ITEMS.find((n) => n.roles.includes(currentUser.role) && n.keyHint.toLowerCase() === e.key.toLowerCase());
+        if (match) {
+          e.preventDefault();
+          router.push(match.href);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentUser.role, quickOpen, router]);
 
   useEffect(() => {
     const savedCol = localStorage.getItem('bn_expense_sidebar') === '1';
@@ -124,7 +169,38 @@ export function AppShell({
     const savedTheme = localStorage.getItem('bn_expense_theme') === 'dark' ? 'dark' : 'light';
     setTheme(savedTheme);
     document.documentElement.setAttribute('data-theme', savedTheme);
+    const savedLang = localStorage.getItem('bn_lang');
+    if (savedLang === 'gu' || savedLang === 'en') setLang(savedLang);
   }, []);
+
+  // Live SSE updates across team members
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const es = new EventSource('/api/events');
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg?.type !== 'workspace:changed') return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => router.refresh(), 300);
+      } catch {
+        // Ignore malformed frames
+      }
+    };
+    return () => {
+      if (timer) clearTimeout(timer);
+      es.close();
+    };
+  }, [router]);
+
+  const toggleLang = () => {
+    setLang((prev) => {
+      const next: AppLang = prev === 'en' ? 'gu' : 'en';
+      localStorage.setItem('bn_lang', next);
+      return next;
+    });
+  };
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -148,6 +224,24 @@ export function AppShell({
   );
   const mobileBottomNav = visibleNav.filter((item) => item.mobilePrimary);
 
+  const quickDataResults = useMemo(() => {
+    const q = quickQuery.trim().toLowerCase();
+    if (!q) return [];
+    const clients = workspace.clients
+      .filter((c) => c.name.toLowerCase().includes(q))
+      .slice(0, 4)
+      .map((c) => ({ kind: 'Client', title: c.name, href: '/clients' }));
+    const projects = workspace.projects
+      .filter((p) => p.name.toLowerCase().includes(q))
+      .slice(0, 4)
+      .map((p) => ({ kind: 'Project', title: p.name, href: '/clients' }));
+    const entries = workspace.ledgerEntries
+      .filter((e) => e.title.toLowerCase().includes(q))
+      .slice(0, 4)
+      .map((e) => ({ kind: e.type, title: e.title, href: '/' }));
+    return [...clients, ...projects, ...entries];
+  }, [quickQuery, workspace]);
+
   const groups: { name: string; items: NavItem[] }[] = [];
   for (const item of visibleNav) {
     const existing = groups.find((g) => g.name === item.group);
@@ -163,13 +257,16 @@ export function AppShell({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role }),
       });
-      router.refresh();
+      await refreshWorkspace();
     } finally {
       setSwitchingRole(false);
     }
   }
 
   async function handleSignOut() {
+    try {
+      sessionStorage.removeItem('bn_workspace_cache_v1');
+    } catch {}
     if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({ type: 'SIGN_OUT' });
     }
@@ -178,7 +275,6 @@ export function AppShell({
       await supabase.auth.signOut();
     }
     router.push('/login');
-    router.refresh();
   }
 
   const todayLabel = new Date().toLocaleDateString('en-IN', {
@@ -220,7 +316,7 @@ export function AppShell({
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src="/logo.png"
+                src="/logo-mark.png"
                 alt="BlueNova Logo"
                 className="h-7 w-7 rounded-md object-contain shrink-0"
               />
@@ -295,7 +391,7 @@ export function AppShell({
                       }
                     >
                       <Icon className="h-4 w-4 shrink-0" />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                      {!collapsed && <span className="truncate">{NAV_LABELS[item.href]?.[lang] || item.label}</span>}
                     </Link>
                   );
                 })}
@@ -425,12 +521,64 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setQuickQuery('');
+                setQuickOpen(true);
+              }}
+              className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+              title="Quick jump (Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Quick Jump</span>
+              <kbd className="text-[10px] font-mono px-1 rounded" style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}>
+                Ctrl K
+              </kbd>
+            </button>
+
             <span
               className="hidden md:inline text-xs num"
               style={{ color: 'var(--text-muted)' }}
             >
               {todayLabel}
             </span>
+
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-heading)',
+              }}
+              title="Switch Language (English / Gujarati)"
+              aria-label="Toggle language"
+            >
+              <Languages className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{lang === 'en' ? 'EN' : 'ગુજ'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="p-2 rounded-lg transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-heading)',
+              }}
+              title="Quick Guide & Shortcuts"
+              aria-label="Open quick help"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
 
             <button
               type="button"
@@ -473,9 +621,111 @@ export function AppShell({
 
         {/* Main Scrollable Content */}
         <main className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 lg:p-6 pb-24 lg:pb-8">
-          <div className="max-w-7xl w-full mx-auto">{children}</div>
+          <div key={pathname} className="max-w-7xl w-full mx-auto animate-page-enter">
+            {children}
+          </div>
         </main>
       </div>
+
+      {quickOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/40 animate-fade-in"
+          onMouseDown={(e) => e.target === e.currentTarget && setQuickOpen(false)}
+        >
+          <div className="bn-card w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="flex items-center gap-2 px-3.5 py-2.5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+              <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <input
+                autoFocus
+                value={quickQuery}
+                onChange={(e) => setQuickQuery(e.target.value)}
+                placeholder="Jump to a page…"
+                className="w-full bg-transparent text-sm outline-none border-none shadow-none"
+              />
+              <button type="button" onClick={() => setQuickOpen(false)} className="text-xs px-1.5 py-0.5 rounded" style={{ color: 'var(--text-muted)' }}>
+                Esc
+              </button>
+            </div>
+            <div className="p-1.5 max-h-72 overflow-y-auto">
+              {visibleNav
+                .filter((n) => n.label.toLowerCase().includes(quickQuery.toLowerCase()))
+                .map((n) => {
+                  const Icon = n.icon;
+                  return (
+                    <button
+                      key={n.href}
+                      type="button"
+                      onClick={() => {
+                        setQuickOpen(false);
+                        router.push(n.href);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium text-left hover:opacity-80"
+                      style={{ color: pathname === n.href ? 'var(--primary)' : 'var(--text-heading)' }}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className="h-4 w-4" />
+                        {NAV_LABELS[n.href]?.[lang] || n.label}
+                      </span>
+                      <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}>
+                        Alt {n.keyHint}
+                      </kbd>
+                    </button>
+                  );
+                })}
+              {quickDataResults.map((r, idx) => (
+                <button
+                  key={`${r.kind}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setQuickOpen(false);
+                    router.push(r.href);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium text-left hover:opacity-80"
+                  style={{ color: 'var(--text-heading)' }}
+                >
+                  <span className="truncate">{r.title}</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}>
+                    {r.kind}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {helpOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 animate-fade-in"
+          onMouseDown={(e) => e.target === e.currentTarget && setHelpOpen(false)}
+        >
+          <div className="bn-card w-full max-w-md p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between pb-2" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+              <h3 className="font-bold text-sm flex items-center gap-2" style={{ color: 'var(--text-heading)' }}>
+                <HelpCircle className="h-4 w-4" style={{ color: 'var(--primary)' }} />
+                {lang === 'gu' ? 'ઝડપી માર્ગદર્શન' : 'Quick Guide & Shortcuts'}
+              </h3>
+              <button type="button" onClick={() => setHelpOpen(false)} className="p-1 rounded" style={{ color: 'var(--text-muted)' }}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {QUICK_HELP_TIPS.map((tip) => (
+                <div key={tip.titleEn} className="rounded-xl p-3" style={{ backgroundColor: 'var(--bg-subtle)', border: '1px solid var(--border-subtle)' }}>
+                  <p className="text-xs font-bold" style={{ color: 'var(--text-heading)' }}>
+                    {lang === 'gu' ? tip.titleGu : tip.titleEn}
+                  </p>
+                  <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                    {lang === 'gu' ? tip.bodyGu : tip.bodyEn}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ToastHost />
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
@@ -500,7 +750,7 @@ export function AppShell({
               }}
             >
               <Icon className="h-5 w-5" />
-              <span>{item.shortLabel}</span>
+              <span>{SHORT_LABELS[item.href]?.[lang] || item.shortLabel}</span>
             </Link>
           );
         })}

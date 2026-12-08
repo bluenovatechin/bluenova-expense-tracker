@@ -60,7 +60,7 @@ export function PwaManager() {
       <div className="rounded-2xl bg-slate-900 text-white p-3.5 shadow-xl border border-slate-700 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <img
-            src="/logo.png"
+            src="/logo-mark.png"
             alt="BlueNova Logo"
             className="h-10 w-10 rounded-xl object-contain bg-white p-0.5 shrink-0"
           />
