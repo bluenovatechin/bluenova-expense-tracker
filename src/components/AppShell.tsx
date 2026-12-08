@@ -170,6 +170,9 @@ export function AppShell({
   }
 
   async function handleSignOut() {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'SIGN_OUT' });
+    }
     const supabase = createSupabaseBrowserClient();
     if (supabase) {
       await supabase.auth.signOut();

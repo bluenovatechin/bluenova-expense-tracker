@@ -7,6 +7,7 @@ import {
 } from '@/lib/data/local-store';
 import type {
   ApprovalStatus,
+  AuditLog,
   BillingType,
   Category,
   Client,
@@ -15,8 +16,10 @@ import type {
   FileAttachment,
   LedgerEntry,
   Note,
+  PettyCashAdvance,
   Profile,
   Project,
+  RecurringRule,
   Reminder,
   ReminderStatus,
   SalaryAllocation,
@@ -65,6 +68,9 @@ export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
     { data: notes },
     { data: reminders },
     { data: salaryAllocations },
+    { data: auditLogs },
+    { data: pettyCashAdvances },
+    { data: recurringRules },
   ] = await Promise.all([
     supabase.from('store_profiles').select('*').limit(1),
     supabase.from('teams').select('*').order('name'),
@@ -78,6 +84,9 @@ export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
     supabase.from('notes').select('*').order('created_at', { ascending: false }),
     supabase.from('reminders').select('*').order('due_at', { ascending: true }),
     supabase.from('salary_allocations').select('*').order('created_at', { ascending: false }),
+    supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
+    supabase.from('petty_cash_advances').select('*').order('given_date', { ascending: false }),
+    supabase.from('recurring_rules').select('*').order('next_run_date', { ascending: true }),
   ]);
 
   let currentProfile = (profiles || []).find((p) => p.id === user?.id);
@@ -142,11 +151,15 @@ export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
     projects: projects || [],
     categories: categories || [],
     customFields: customFields || [],
-    ledgerEntries: (ledgerEntries || []).map((e) => ({
-      ...e,
-      amount: Number(e.amount),
-      attachments: (attachments || []).filter((a) => a.ledger_entry_id === e.id),
-    })),
+    ledgerEntries: (ledgerEntries || [])
+      .filter((e) => !e.is_archived)
+      .map((e) => ({
+        ...e,
+        amount: Number(e.amount),
+        tax_amount: Number(e.tax_amount || 0),
+        exchange_rate: Number(e.exchange_rate || 1),
+        attachments: (attachments || []).filter((a) => a.ledger_entry_id === e.id),
+      })),
     attachments: attachments || [],
     notes: notes || [],
     reminders: reminders || [],
@@ -154,6 +167,15 @@ export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
       ...a,
       allocation_percent: Number(a.allocation_percent),
       allocated_amount: Number(a.allocated_amount),
+    })),
+    auditLogs: auditLogs || [],
+    pettyCashAdvances: (pettyCashAdvances || []).map((a) => ({
+      ...a,
+      amount: Number(a.amount),
+    })),
+    recurringRules: (recurringRules || []).map((r) => ({
+      ...r,
+      amount: Number(r.amount),
     })),
   };
 }
@@ -693,4 +715,199 @@ export async function deleteReminder(id: string): Promise<void> {
   if (!supabase) throw new Error('Supabase client unavailable');
   const { error } = await supabase.from('reminders').delete().eq('id', id);
   if (error) throw error;
+}
+
+export async function recordAuditLog(input: {
+  actor_id?: string | null;
+  actor_name: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+}): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const log: AuditLog = {
+      id: newId('audit'),
+      ...input,
+      created_at: new Date().toISOString(),
+    };
+    ws.auditLogs.unshift(log);
+    ws.auditLogs = ws.auditLogs.slice(0, 100);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return;
+  await supabase.from('audit_logs').insert(input);
+}
+
+export async function updateLedgerEntry(
+  id: string,
+  patch: Partial<LedgerEntry>
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const target = ws.ledgerEntries.find((e) => e.id === id);
+    if (target) {
+      Object.assign(target, patch);
+      await writeLocalWorkspace(ws);
+    }
+    return;
+  }
+
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('ledger_entries').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function archiveLedgerEntry(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.ledgerEntries = ws.ledgerEntries.filter((e) => e.id !== id);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase
+    .from('ledger_entries')
+    .update({ is_archived: true })
+    .eq('id', id);
+  if (error) throw error;
+}
+
+export async function createPettyCashAdvance(input: {
+  person_id: string;
+  amount: number;
+  given_date?: string;
+  notes?: string;
+  given_by?: string | null;
+}): Promise<PettyCashAdvance> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const adv: PettyCashAdvance = {
+      id: newId('adv'),
+      person_id: input.person_id,
+      amount: Number(input.amount),
+      given_date: input.given_date || new Date().toISOString().slice(0, 10),
+      notes: input.notes,
+      given_by: input.given_by || ws.currentUser.id,
+      created_at: new Date().toISOString(),
+    };
+    ws.pettyCashAdvances.unshift(adv);
+    await writeLocalWorkspace(ws);
+    return adv;
+  }
+
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { data, error } = await supabase
+    .from('petty_cash_advances')
+    .insert(input)
+    .select()
+    .single();
+  if (error) throw error;
+  return { ...data, amount: Number(data.amount) };
+}
+
+export async function createRecurringRule(input: {
+  type: 'CREDIT' | 'DEBIT';
+  title: string;
+  amount: number;
+  category_id?: string | null;
+  team_id?: string | null;
+  project_id?: string | null;
+  is_overhead: boolean;
+  frequency: 'MONTHLY' | 'WEEKLY';
+  next_run_date: string;
+}): Promise<RecurringRule> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const rule: RecurringRule = {
+      id: newId('rec'),
+      ...input,
+      amount: Number(input.amount),
+      is_active: true,
+      created_at: new Date().toISOString(),
+    };
+    ws.recurringRules.push(rule);
+    await writeLocalWorkspace(ws);
+    return rule;
+  }
+
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { data, error } = await supabase
+    .from('recurring_rules')
+    .insert(input)
+    .select()
+    .single();
+  if (error) throw error;
+  return { ...data, amount: Number(data.amount) };
+}
+
+function advanceDateByFrequency(dateStr: string, frequency: 'MONTHLY' | 'WEEKLY'): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (frequency === 'WEEKLY') {
+    d.setUTCDate(d.getUTCDate() + 7);
+  } else {
+    d.setUTCMonth(d.getUTCMonth() + 1);
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+export async function runDueRecurringRules(actorId?: string | null): Promise<number> {
+  const today = new Date().toISOString().slice(0, 10);
+  const ws = await getWorkspaceSnapshot();
+  const dueRules = ws.recurringRules.filter(
+    (r) => r.is_active && r.next_run_date <= today
+  );
+
+  let count = 0;
+  for (const rule of dueRules) {
+    await createLedgerEntry({
+      type: rule.type,
+      title: `${rule.title} (Recurring)`,
+      amount: Number(rule.amount),
+      entry_date: rule.next_run_date,
+      category_id: rule.category_id || null,
+      payment_mode: 'Bank Transfer',
+      account_name: 'Company Bank',
+      client_id: null,
+      project_id: rule.is_overhead ? null : rule.project_id || null,
+      team_id: rule.team_id || null,
+      person_id: null,
+      is_overhead: rule.is_overhead,
+      payment_status: 'PAID',
+      approval_status: 'APPROVED',
+      description: `Auto-generated from ${rule.frequency.toLowerCase()} rule`,
+      custom_data: {},
+      created_by: actorId || ws.currentUser.id,
+      approved_by: actorId || ws.currentUser.id,
+      approved_at: new Date().toISOString(),
+    });
+
+    const nextDate = advanceDateByFrequency(rule.next_run_date, rule.frequency);
+    if (!isSupabaseConfigured()) {
+      const local = await readLocalWorkspace();
+      const target = local.recurringRules.find((r) => r.id === rule.id);
+      if (target) target.next_run_date = nextDate;
+      await writeLocalWorkspace(local);
+    } else {
+      const supabase = await createSupabaseServerClient();
+      if (supabase) {
+        await supabase
+          .from('recurring_rules')
+          .update({ next_run_date: nextDate })
+          .eq('id', rule.id);
+      }
+    }
+    count += 1;
+  }
+
+  return count;
 }

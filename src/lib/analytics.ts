@@ -1,5 +1,7 @@
 import type {
   LedgerEntry,
+  PettyCashAdvance,
+  Profile,
   Project,
   SalaryAllocation,
   Team,
@@ -137,5 +139,65 @@ export function computeExecutiveSummary(
     totalCost,
     netProfit,
     marginPercent,
+  };
+}
+
+export interface PettyCashBalance {
+  personId: string;
+  fullName: string;
+  totalGiven: number;
+  totalSpent: number;
+  remainingBalance: number;
+}
+
+export function computePettyCashBalances(
+  profiles: Profile[],
+  advances: PettyCashAdvance[],
+  ledgerEntries: LedgerEntry[]
+): PettyCashBalance[] {
+  return profiles
+    .map((p) => {
+      const totalGiven = advances
+        .filter((a) => a.person_id === p.id)
+        .reduce((sum, a) => sum + Number(a.amount), 0);
+      const totalSpent = ledgerEntries
+        .filter(
+          (e) =>
+            e.person_id === p.id &&
+            e.type === 'DEBIT' &&
+            e.account_name.toLowerCase().includes('petty') &&
+            e.approval_status !== 'REJECTED'
+        )
+        .reduce((sum, e) => sum + Number(e.amount), 0);
+
+      return {
+        personId: p.id,
+        fullName: p.full_name,
+        totalGiven,
+        totalSpent,
+        remainingBalance: totalGiven - totalSpent,
+      };
+    })
+    .filter((b) => b.totalGiven > 0 || b.totalSpent > 0);
+}
+
+export interface TaxSummary {
+  outputTaxOnCredits: number;
+  inputTaxOnDebits: number;
+  netTaxPayable: number;
+}
+
+export function computeTaxSummary(ledgerEntries: LedgerEntry[]): TaxSummary {
+  const valid = ledgerEntries.filter((e) => e.approval_status !== 'REJECTED');
+  const outputTaxOnCredits = valid
+    .filter((e) => e.type === 'CREDIT')
+    .reduce((sum, e) => sum + Number(e.tax_amount || 0), 0);
+  const inputTaxOnDebits = valid
+    .filter((e) => e.type === 'DEBIT')
+    .reduce((sum, e) => sum + Number(e.tax_amount || 0), 0);
+  return {
+    outputTaxOnCredits,
+    inputTaxOnDebits,
+    netTaxPayable: outputTaxOnCredits - inputTaxOnDebits,
   };
 }

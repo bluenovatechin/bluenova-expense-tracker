@@ -352,6 +352,44 @@ function createInitialSnapshot(): WorkspaceSnapshot {
         created_at: now,
       },
     ],
+    auditLogs: [
+      {
+        id: 'audit-1',
+        actor_id: adminId,
+        actor_name: 'Office Admin',
+        action: 'CREATE',
+        entity_type: 'LEDGER_ENTRY',
+        entity_id: 'entry-1',
+        summary: 'Created CREDIT: UrbanCraft 50% Campaign Advance',
+        created_at: now,
+      },
+    ],
+    pettyCashAdvances: [
+      {
+        id: 'adv-1',
+        person_id: shooterId,
+        amount: 5000,
+        given_date: today,
+        notes: 'Outdoor shoot petrol & food float',
+        given_by: adminId,
+        created_at: now,
+      },
+    ],
+    recurringRules: [
+      {
+        id: 'rec-1',
+        type: 'DEBIT',
+        title: 'Adobe Creative Cloud & SaaS Tools',
+        amount: 4200,
+        category_id: catSaasId,
+        team_id: teamEditingId,
+        is_overhead: true,
+        frequency: 'MONTHLY',
+        next_run_date: today,
+        is_active: true,
+        created_at: now,
+      },
+    ],
   };
 }
 
@@ -366,6 +404,9 @@ export async function readLocalWorkspace(): Promise<WorkspaceSnapshot> {
       notes: parsed.notes ?? fallback.notes,
       reminders: parsed.reminders ?? fallback.reminders,
       salaryAllocations: parsed.salaryAllocations ?? fallback.salaryAllocations,
+      auditLogs: parsed.auditLogs ?? fallback.auditLogs,
+      pettyCashAdvances: parsed.pettyCashAdvances ?? fallback.pettyCashAdvances,
+      recurringRules: parsed.recurringRules ?? fallback.recurringRules,
     };
   } catch {
     const initial = createInitialSnapshot();

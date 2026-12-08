@@ -112,6 +112,12 @@ CREATE TRIGGER trg_profiles_updated
   BEFORE UPDATE ON profiles
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- Helper function to check current user's role (defined early so all RLS policies can reference it)
+CREATE OR REPLACE FUNCTION current_user_role()
+RETURNS user_role AS $$
+  SELECT role FROM profiles WHERE id = auth.uid();
+$$ LANGUAGE sql SECURITY DEFINER STABLE;
+
 -- 4. Clients
 CREATE TABLE IF NOT EXISTS clients (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -201,6 +207,10 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
   approval_status approval_status NOT NULL DEFAULT 'APPROVED',
   description TEXT,
   custom_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  tax_amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  currency_code TEXT NOT NULL DEFAULT 'INR',
+  exchange_rate NUMERIC(12, 6) NOT NULL DEFAULT 1,
+  is_archived BOOLEAN NOT NULL DEFAULT FALSE,
   created_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
   approved_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
   approved_at TIMESTAMPTZ,
@@ -283,6 +293,62 @@ CREATE POLICY "Authenticated read allocations" ON salary_allocations
 CREATE POLICY "Admin/Manager manage allocations" ON salary_allocations
   FOR ALL TO authenticated USING (current_user_role() IN ('ADMIN', 'MANAGER'));
 
+-- 13. Audit Logs (Immutable trail of financial actions)
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_id UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Admin/Manager read audit_logs" ON audit_logs
+  FOR SELECT TO authenticated USING (current_user_role() IN ('ADMIN', 'MANAGER'));
+CREATE POLICY "Authenticated insert audit_logs" ON audit_logs
+  FOR INSERT TO authenticated WITH CHECK (TRUE);
+
+-- 14. Petty Cash Advances (Cash-in-hand tracking per employee)
+CREATE TABLE IF NOT EXISTS petty_cash_advances (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  person_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
+  given_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  notes TEXT,
+  given_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE petty_cash_advances ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Read own or managed advances" ON petty_cash_advances
+  FOR SELECT TO authenticated
+  USING (person_id = auth.uid() OR current_user_role() IN ('ADMIN', 'MANAGER'));
+CREATE POLICY "Admin/Manager manage advances" ON petty_cash_advances
+  FOR ALL TO authenticated USING (current_user_role() IN ('ADMIN', 'MANAGER'));
+
+-- 15. Recurring Expense / Retainer Rules
+CREATE TABLE IF NOT EXISTS recurring_rules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  type entry_type NOT NULL,
+  title TEXT NOT NULL,
+  amount NUMERIC(14, 2) NOT NULL CHECK (amount >= 0),
+  category_id UUID REFERENCES categories(id) ON DELETE SET NULL,
+  team_id UUID REFERENCES teams(id) ON DELETE SET NULL,
+  project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
+  is_overhead BOOLEAN NOT NULL DEFAULT TRUE,
+  frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+  next_run_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE recurring_rules ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Admin/Manager manage recurring_rules" ON recurring_rules
+  FOR ALL TO authenticated USING (current_user_role() IN ('ADMIN', 'MANAGER'));
+
 -- ============================================================================
 -- Auto-create Profile on Signup (First user becomes ADMIN, others STAFF)
 -- ============================================================================
@@ -329,12 +395,6 @@ ALTER TABLE ledger_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE file_attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reminders ENABLE ROW LEVEL SECURITY;
-
--- Helper function to check current user's role
-CREATE OR REPLACE FUNCTION current_user_role()
-RETURNS user_role AS $$
-  SELECT role FROM profiles WHERE id = auth.uid();
-$$ LANGUAGE sql SECURITY DEFINER STABLE;
 
 -- Authenticated users can read store profile, teams, categories, custom fields
 CREATE POLICY "Authenticated read store_profiles" ON store_profiles
@@ -410,5 +470,13 @@ CREATE POLICY "Authenticated read notes" ON notes
 CREATE POLICY "Authenticated insert notes" ON notes
   FOR INSERT TO authenticated WITH CHECK (TRUE);
 
-CREATE POLICY "Authenticated manage reminders" ON reminders
-  FOR ALL TO authenticated USING (TRUE);
+DROP POLICY IF EXISTS "Authenticated manage reminders" ON reminders;
+CREATE POLICY "Read own or managed reminders" ON reminders
+  FOR SELECT TO authenticated
+  USING (created_by = auth.uid() OR current_user_role() IN ('ADMIN', 'MANAGER'));
+CREATE POLICY "Insert own reminders" ON reminders
+  FOR INSERT TO authenticated
+  WITH CHECK (created_by = auth.uid() OR current_user_role() IN ('ADMIN', 'MANAGER'));
+CREATE POLICY "Update/Delete own or managed reminders" ON reminders
+  FOR ALL TO authenticated
+  USING (created_by = auth.uid() OR current_user_role() IN ('ADMIN', 'MANAGER'));

@@ -10,8 +10,10 @@ import {
   FileText,
   Filter,
   Paperclip,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   Upload,
   X,
   XCircle,
@@ -37,12 +39,19 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   const [typeFilter, setTypeFilter] = useState<'ALL' | EntryType>('ALL');
   const [teamFilter, setTeamFilter] = useState<string>('ALL');
   const [approvalFilter, setApprovalFilter] = useState<string>('ALL');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(20);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<LedgerEntry | null>(null);
 
   // Form State
   const [entryType, setEntryType] = useState<EntryType>('DEBIT');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
+  const [taxAmount, setTaxAmount] = useState('');
+  const [currencyCode, setCurrencyCode] = useState(currency);
+  const [exchangeRate, setExchangeRate] = useState('1');
   const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [categoryId, setCategoryId] = useState('');
   const [paymentMode, setPaymentMode] = useState('UPI');
@@ -88,6 +97,8 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       if (typeFilter !== 'ALL' && entry.type !== typeFilter) return false;
       if (teamFilter !== 'ALL' && entry.team_id !== teamFilter) return false;
       if (approvalFilter !== 'ALL' && entry.approval_status !== approvalFilter) return false;
+      if (dateFrom && entry.entry_date < dateFrom) return false;
+      if (dateTo && entry.entry_date > dateTo) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
         const hay = `${entry.title} ${entry.description || ''}`.toLowerCase();
@@ -95,7 +106,12 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       }
       return true;
     });
-  }, [snapshot.ledgerEntries, typeFilter, teamFilter, approvalFilter, search]);
+  }, [snapshot.ledgerEntries, typeFilter, teamFilter, approvalFilter, dateFrom, dateTo, search]);
+
+  const paginatedEntries = useMemo(
+    () => filteredEntries.slice(0, visibleLimit),
+    [filteredEntries, visibleLimit]
+  );
 
   const totals = useMemo(() => {
     let credits = 0;
@@ -111,14 +127,36 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   }, [snapshot.ledgerEntries]);
 
   function openModal(defaultType: EntryType) {
+    setEditingEntry(null);
     setEntryType(defaultType);
     const firstCat = snapshot.categories.find((c) => c.type === defaultType && c.is_active);
     setCategoryId(firstCat?.id || '');
     setTitle('');
     setAmount('');
+    setTaxAmount('');
+    setCurrencyCode(currency);
+    setExchangeRate('1');
     setDescription('');
     setCustomData({});
     setSelectedFile(null);
+    setErrorMsg('');
+    setIsModalOpen(true);
+  }
+
+  function openEditModal(entry: LedgerEntry) {
+    setEditingEntry(entry);
+    setEntryType(entry.type);
+    setTitle(entry.title);
+    setAmount(String(entry.amount));
+    setTaxAmount(entry.tax_amount ? String(entry.tax_amount) : '');
+    setCurrencyCode(entry.currency_code || currency);
+    setExchangeRate(String(entry.exchange_rate || 1));
+    setEntryDate(entry.entry_date);
+    setCategoryId(entry.category_id || '');
+    setPaymentMode(entry.payment_mode);
+    setAccountName(entry.account_name);
+    setPaymentStatus(entry.payment_status);
+    setDescription(entry.description || '');
     setErrorMsg('');
     setIsModalOpen(true);
   }
@@ -129,6 +167,27 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     setErrorMsg('');
 
     try {
+      if (editingEntry) {
+        const res = await fetch('/api/ledger', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: editingEntry.id,
+            title,
+            amount: Number(amount),
+            tax_amount: Number(taxAmount) || 0,
+            entry_date: entryDate,
+            payment_mode: paymentMode,
+            payment_status: paymentStatus,
+            description,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error || 'Failed to update entry');
+        setIsModalOpen(false);
+        router.refresh();
+        return;
+      }
+
       const res = await fetch('/api/ledger', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -136,6 +195,9 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
           type: entryType,
           title,
           amount: Number(amount),
+          tax_amount: Number(taxAmount) || 0,
+          currency_code: currencyCode,
+          exchange_rate: Number(exchangeRate) || 1,
           entry_date: entryDate,
           category_id: categoryId || null,
           payment_mode: paymentMode,
@@ -184,6 +246,13 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ entryId, approval_status: status }),
+    });
+    router.refresh();
+  }
+
+  async function handleArchive(entryId: string) {
+    await fetch(`/api/ledger?id=${encodeURIComponent(entryId)}`, {
+      method: 'DELETE',
     });
     router.refresh();
   }
@@ -388,6 +457,21 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
             <option value="SUBMITTED">Pending Approval</option>
             <option value="REJECTED">Rejected</option>
           </select>
+
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            title="From date"
+            className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+          />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            title="To date"
+            className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+          />
         </div>
       </div>
 
@@ -406,14 +490,14 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filteredEntries.length === 0 ? (
+              {paginatedEntries.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-slate-500">
                     No ledger entries match your filters.
                   </td>
                 </tr>
               ) : (
-                filteredEntries.map((entry: LedgerEntry) => {
+                paginatedEntries.map((entry: LedgerEntry) => {
                   const category = snapshot.categories.find((c) => c.id === entry.category_id);
                   const team = snapshot.teams.find((t) => t.id === entry.team_id);
                   const project = snapshot.projects.find((p) => p.id === entry.project_id);
@@ -554,6 +638,28 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                             </button>
                           </div>
                         )}
+                        {canApprove && (
+                          <div className="mt-1 flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(entry)}
+                              className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                              title="Edit entry"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            {snapshot.currentUser.role === 'ADMIN' && (
+                              <button
+                                type="button"
+                                onClick={() => handleArchive(entry.id)}
+                                className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                title="Archive entry"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -562,6 +668,20 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
             </tbody>
           </table>
         </div>
+        {filteredEntries.length > paginatedEntries.length && (
+          <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+            <span>
+              Showing {paginatedEntries.length} of {filteredEntries.length} entries
+            </span>
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((v) => v + 20)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Show 20 More
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Add Credit / Debit Modal */}
@@ -575,7 +695,9 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
           <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <h3 id="ledger-modal-title" className="text-lg font-bold text-slate-900">
-                New {entryType === 'CREDIT' ? 'Credit (Money In)' : 'Debit (Money Out)'} Entry
+                {editingEntry
+                  ? `Edit ${entryType === 'CREDIT' ? 'Credit' : 'Debit'} Entry`
+                  : `New ${entryType === 'CREDIT' ? 'Credit (Money In)' : 'Debit (Money Out)'} Entry`}
               </h3>
               <button
                 type="button"
@@ -734,6 +856,49 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                     <option value="PENDING">Pending</option>
                     <option value="PARTIAL">Partial</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tax / GST ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={taxAmount}
+                    onChange={(e) => setTaxAmount(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Currency &amp; Rate
+                  </label>
+                  <div className="flex gap-2">
+                    <select
+                      value={currencyCode}
+                      onChange={(e) => setCurrencyCode(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm bg-white"
+                    >
+                      <option value="INR">INR</option>
+                      <option value="USD">USD</option>
+                      <option value="AED">AED</option>
+                      <option value="EUR">EUR</option>
+                      <option value="GBP">GBP</option>
+                    </select>
+                    <input
+                      type="number"
+                      step="0.0001"
+                      min="0.0001"
+                      value={exchangeRate}
+                      onChange={(e) => setExchangeRate(e.target.value)}
+                      title="Exchange rate to base currency"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
                 </div>
               </div>
 

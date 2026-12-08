@@ -1,14 +1,24 @@
 import { NextResponse } from 'next/server';
-import { getWorkspaceSnapshot, updateStoreProfile } from '@/lib/data/repository';
+import { requireApiAuth } from '@/lib/auth-guard';
+import { recordAuditLog, updateStoreProfile } from '@/lib/data/repository';
 
 export async function PATCH(request: Request) {
   try {
-    const snapshot = await getWorkspaceSnapshot();
-    if (snapshot.currentUser.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Only Admins can update store settings.' }, { status: 403 });
-    }
+    const auth = await requireApiAuth(['ADMIN']);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     const updated = await updateStoreProfile(body);
+
+    await recordAuditLog({
+      actor_id: auth.snapshot.currentUser.id,
+      actor_name: auth.snapshot.currentUser.full_name,
+      action: 'UPDATE',
+      entity_type: 'STORE_PROFILE',
+      entity_id: updated.id,
+      summary: `Updated store profile (${updated.business_name})`,
+    });
+
     return NextResponse.json(updated);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to update store profile';

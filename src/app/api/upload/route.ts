@@ -1,10 +1,25 @@
 import { NextResponse } from 'next/server';
-import { localStorageService } from '@/lib/storage/local-storage';
-import { addFileAttachment, getWorkspaceSnapshot } from '@/lib/data/repository';
+import { requireApiAuth } from '@/lib/auth-guard';
+import { checkRateLimit } from '@/lib/rate-limit';
+import { addFileAttachment } from '@/lib/data/repository';
+import {
+  getActiveStorageProviderName,
+  getStorageService,
+} from '@/lib/storage/storage-factory';
 
 export async function POST(request: Request) {
   try {
-    const snapshot = await getWorkspaceSnapshot();
+    const auth = await requireApiAuth();
+    if (!auth.ok) return auth.response;
+
+    const rl = checkRateLimit(`upload:${auth.snapshot.currentUser.id}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many uploads. Please wait a minute.' },
+        { status: 429 }
+      );
+    }
+
     const formData = await request.formData();
     const file = formData.get('file');
     const ledgerEntryId = formData.get('ledgerEntryId')?.toString() || null;
@@ -17,8 +32,10 @@ export async function POST(request: Request) {
 
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    const provider = getActiveStorageProviderName();
+    const storage = getStorageService(provider);
 
-    const saved = await localStorageService.saveFile({
+    const saved = await storage.saveFile({
       buffer,
       originalName: file.name,
       mimeType: file.type || 'application/octet-stream',
@@ -33,8 +50,8 @@ export async function POST(request: Request) {
       local_path: saved.relativePath,
       mime_type: saved.mimeType,
       size_bytes: saved.sizeBytes,
-      storage_provider: 'local',
-      uploaded_by: snapshot.currentUser.id,
+      storage_provider: provider,
+      uploaded_by: auth.snapshot.currentUser.id,
     });
 
     return NextResponse.json(attachment, { status: 201 });

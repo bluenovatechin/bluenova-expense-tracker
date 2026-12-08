@@ -5,11 +5,21 @@ import path from 'node:path';
 import os from 'node:os';
 import {
   computeExecutiveSummary,
+  computePettyCashBalances,
   computeProjectPnL,
+  computeTaxSummary,
   computeTeamSpend,
 } from '../src/lib/analytics.ts';
+import { checkRateLimit } from '../src/lib/rate-limit.ts';
 import { LocalDiskStorage } from '../src/lib/storage/local-storage.ts';
-import type { LedgerEntry, Project, SalaryAllocation, Team } from '../src/types/domain.ts';
+import type {
+  LedgerEntry,
+  PettyCashAdvance,
+  Profile,
+  Project,
+  SalaryAllocation,
+  Team,
+} from '../src/types/domain.ts';
 
 test('computeProjectPnL accurately calculates profit, pending balance, and budget alert', () => {
   const project: Project = {
@@ -173,4 +183,88 @@ test('LocalDiskStorage saves, reads, and deletes files safely', async () => {
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('LocalDiskStorage blocks SVG uploads to prevent stored XSS', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bluenova-svg-'));
+  try {
+    const storage = new LocalDiskStorage(tmpDir);
+    await assert.rejects(
+      () =>
+        storage.saveFile({
+          buffer: Buffer.from('<svg></svg>'),
+          originalName: 'evil.svg',
+          mimeType: 'image/svg+xml',
+        }),
+      /Blocked potentially unsafe file type/
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('checkRateLimit enforces request cap within window', () => {
+  const key = `test-rl-${Date.now()}`;
+  assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
+  assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
+  assert.equal(checkRateLimit(key, 2, 60_000).allowed, false);
+});
+
+test('computePettyCashBalances & computeTaxSummary calculate remaining float and net GST', () => {
+  const profiles: Profile[] = [
+    {
+      id: 'u1',
+      full_name: 'Rohan',
+      email: 'rohan@test.local',
+      role: 'STAFF',
+      pay_type: 'MONTHLY',
+      base_rate: 30000,
+      is_active: true,
+      created_at: '',
+    },
+  ];
+  const advances: PettyCashAdvance[] = [
+    { id: 'a1', person_id: 'u1', amount: 5000, given_date: '2026-12-01', created_at: '' },
+  ];
+  const entries: LedgerEntry[] = [
+    {
+      id: 'e1',
+      type: 'DEBIT',
+      title: 'Petrol',
+      amount: 1200,
+      tax_amount: 180,
+      entry_date: '2026-12-02',
+      person_id: 'u1',
+      payment_mode: 'Cash',
+      account_name: 'Petty Cash',
+      is_overhead: false,
+      payment_status: 'PAID',
+      approval_status: 'APPROVED',
+      custom_data: {},
+      created_at: '',
+    },
+    {
+      id: 'e2',
+      type: 'CREDIT',
+      title: 'Client Invoice',
+      amount: 20000,
+      tax_amount: 3600,
+      entry_date: '2026-12-02',
+      payment_mode: 'Bank',
+      account_name: 'Bank',
+      is_overhead: false,
+      payment_status: 'PAID',
+      approval_status: 'APPROVED',
+      custom_data: {},
+      created_at: '',
+    },
+  ];
+
+  const balances = computePettyCashBalances(profiles, advances, entries);
+  assert.equal(balances[0].remainingBalance, 3800);
+
+  const tax = computeTaxSummary(entries);
+  assert.equal(tax.outputTaxOnCredits, 3600);
+  assert.equal(tax.inputTaxOnDebits, 180);
+  assert.equal(tax.netTaxPayable, 3420);
 });

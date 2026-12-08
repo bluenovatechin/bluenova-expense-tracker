@@ -6,12 +6,15 @@ import {
   AlertTriangle,
   Bell,
   Download,
+  History,
   Printer,
+  Receipt,
   TrendingUp,
 } from 'lucide-react';
 import {
   computeExecutiveSummary,
   computeProjectPnL,
+  computeTaxSummary,
   computeTeamSpend,
 } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
@@ -62,6 +65,11 @@ export function AnalyticsDashboard({ snapshot }: { snapshot: WorkspaceSnapshot }
   const dueReminders = useMemo(
     () => snapshot.reminders.filter((r) => r.status !== 'DONE'),
     [snapshot.reminders]
+  );
+
+  const taxSummary = useMemo(
+    () => computeTaxSummary(snapshot.ledgerEntries),
+    [snapshot.ledgerEntries]
   );
 
   function exportLedgerCsv() {
@@ -336,6 +344,63 @@ export function AnalyticsDashboard({ snapshot }: { snapshot: WorkspaceSnapshot }
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* GST / Tax Summary & Audit Trail */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="rounded-xl bg-white border border-slate-200 p-5 space-y-3">
+          <h3 className="font-semibold text-slate-900 text-sm flex items-center gap-2">
+            <Receipt className="h-4 w-4 text-blue-600" />
+            GST / Tax Summary
+          </h3>
+          <div className="grid grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+              <p className="text-slate-500">Output Tax (Credits)</p>
+              <p className="font-bold text-slate-900 mt-1">
+                {formatMoney(taxSummary.outputTaxOnCredits, currency)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+              <p className="text-slate-500">Input Tax (Debits)</p>
+              <p className="font-bold text-emerald-700 mt-1">
+                {formatMoney(taxSummary.inputTaxOnDebits, currency)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+              <p className="text-slate-500">Net Tax Payable</p>
+              <p className="font-bold text-slate-900 mt-1">
+                {formatMoney(taxSummary.netTaxPayable, currency)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-white border border-slate-200 p-5 space-y-3">
+          <h3 className="font-semibold text-slate-900 text-sm flex items-center gap-2">
+            <History className="h-4 w-4 text-slate-600" />
+            Recent Financial Audit Log
+          </h3>
+          <div className="space-y-2 max-h-44 overflow-y-auto">
+            {snapshot.auditLogs.length === 0 ? (
+              <p className="text-xs text-slate-500">No audit events recorded yet.</p>
+            ) : (
+              snapshot.auditLogs.slice(0, 10).map((log) => (
+                <div
+                  key={log.id}
+                  className="text-xs flex items-start justify-between gap-2 border-b border-slate-100 pb-1.5"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-800">{log.actor_name}</span>{' '}
+                    <span className="text-slate-600">{log.summary}</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400 shrink-0">
+                    {new Date(log.created_at).toLocaleDateString()}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>

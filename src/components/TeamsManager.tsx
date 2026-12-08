@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Users, UserPlus } from 'lucide-react';
+import { Plus, Users, UserPlus, Wallet } from 'lucide-react';
+import { computePettyCashBalances } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
 import type { PayType, UserRole, WorkspaceSnapshot } from '@/types/domain';
 
@@ -25,7 +26,21 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const [payType, setPayType] = useState<PayType>('MONTHLY');
   const [baseRate, setBaseRate] = useState('');
   const [savingMember, setSavingMember] = useState(false);
+  const [advPersonId, setAdvPersonId] = useState(snapshot.profiles[0]?.id || '');
+  const [advAmount, setAdvAmount] = useState('');
+  const [advNotes, setAdvNotes] = useState('');
+  const [savingAdv, setSavingAdv] = useState(false);
   const [msg, setMsg] = useState('');
+
+  const pettyCashBalances = useMemo(
+    () =>
+      computePettyCashBalances(
+        snapshot.profiles,
+        snapshot.pettyCashAdvances,
+        snapshot.ledgerEntries
+      ),
+    [snapshot.profiles, snapshot.pettyCashAdvances, snapshot.ledgerEntries]
+  );
 
   async function handleAddTeam(e: React.FormEvent) {
     e.preventDefault();
@@ -86,6 +101,31 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       setMsg(err instanceof Error ? err.message : 'Error');
     } finally {
       setSavingMember(false);
+    }
+  }
+
+  async function handleGiveAdvance(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingAdv(true);
+    setMsg('');
+    try {
+      const res = await fetch('/api/advances', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          person_id: advPersonId,
+          amount: Number(advAmount),
+          notes: advNotes,
+        }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || 'Failed to record advance');
+      setAdvAmount('');
+      setAdvNotes('');
+      router.refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Error');
+    } finally {
+      setSavingAdv(false);
     }
   }
 
@@ -368,6 +408,85 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
               })}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Employee Petty Cash / Advance Wallet */}
+      <div className="rounded-xl bg-white border border-slate-200 p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <Wallet className="h-4 w-4 text-amber-600" />
+          <h3 className="font-semibold text-slate-900">
+            Employee Petty Cash &amp; Advance Wallet
+          </h3>
+        </div>
+
+        {canManageTeams && (
+          <form onSubmit={handleGiveAdvance} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <select
+              value={advPersonId}
+              onChange={(e) => setAdvPersonId(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              {snapshot.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.full_name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min="1"
+              step="0.01"
+              required
+              value={advAmount}
+              onChange={(e) => setAdvAmount(e.target.value)}
+              placeholder={`Advance (${currency}) *`}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              value={advNotes}
+              onChange={(e) => setAdvNotes(e.target.value)}
+              placeholder="Purpose (e.g. Shoot float)"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={savingAdv}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {savingAdv ? 'Saving...' : '+ Give Advance'}
+            </button>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {pettyCashBalances.length === 0 ? (
+            <p className="text-xs text-slate-500">No petty cash advances recorded yet.</p>
+          ) : (
+            pettyCashBalances.map((b) => (
+              <div
+                key={b.personId}
+                className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-1"
+              >
+                <p className="font-bold text-slate-900 text-sm">{b.fullName}</p>
+                <div className="flex justify-between text-slate-600">
+                  <span>Given:</span>
+                  <span>{formatMoney(b.totalGiven, currency)}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Petty Spent:</span>
+                  <span>{formatMoney(b.totalSpent, currency)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-200">
+                  <span>Cash in Hand:</span>
+                  <span className={b.remainingBalance < 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                    {formatMoney(b.remainingBalance, currency)}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

@@ -21,6 +21,7 @@ export interface StorageService {
 }
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+const BLOCKED_MIMES = new Set(['image/svg+xml', 'text/html', 'application/xhtml+xml']);
 const ALLOWED_MIME_PREFIXES = ['image/', 'application/pdf', 'text/csv', 'application/vnd.'];
 
 function sanitizeSegment(input: string): string {
@@ -55,6 +56,10 @@ export class LocalDiskStorage implements StorageService {
   }): Promise<StoredFileResult> {
     if (params.buffer.byteLength > MAX_FILE_BYTES) {
       throw new Error('File exceeds maximum allowed size of 15 MB.');
+    }
+
+    if (BLOCKED_MIMES.has(params.mimeType.toLowerCase())) {
+      throw new Error(`Blocked potentially unsafe file type: ${params.mimeType}`);
     }
 
     const mimeAllowed = ALLOWED_MIME_PREFIXES.some((prefix) =>

@@ -2,8 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, CheckCircle2, Clock, Plus, Trash2 } from 'lucide-react';
-import type { Reminder, WorkspaceSnapshot } from '@/types/domain';
+import { Bell, CheckCircle2, Clock, Play, Plus, Repeat, Trash2 } from 'lucide-react';
+import { formatMoney } from '@/lib/format';
+import type { EntryType, Reminder, WorkspaceSnapshot } from '@/types/domain';
 
 export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const router = useRouter();
@@ -13,6 +14,16 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
   const [repeatRule, setRepeatRule] = useState('');
   const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'DONE'>('PENDING');
   const [saving, setSaving] = useState(false);
+
+  // Recurring Rules
+  const canManageRecurring = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
+  const currency = snapshot.storeProfile.currency || 'INR';
+  const [recType, setRecType] = useState<EntryType>('DEBIT');
+  const [recTitle, setRecTitle] = useState('');
+  const [recAmount, setRecAmount] = useState('');
+  const [recFreq, setRecFreq] = useState<'MONTHLY' | 'WEEKLY'>('MONTHLY');
+  const [recDate, setRecDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [runningRules, setRunningRules] = useState(false);
 
   const visibleReminders = useMemo(() => {
     return snapshot.reminders.filter((r) => {
@@ -63,6 +74,35 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
   async function handleDelete(id: string) {
     await fetch(`/api/reminders?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     router.refresh();
+  }
+
+  async function handleCreateRule(e: React.FormEvent) {
+    e.preventDefault();
+    await fetch('/api/recurring', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: recType,
+        title: recTitle,
+        amount: Number(recAmount),
+        frequency: recFreq,
+        next_run_date: recDate,
+        is_overhead: recType === 'DEBIT',
+      }),
+    });
+    setRecTitle('');
+    setRecAmount('');
+    router.refresh();
+  }
+
+  async function handleRunDueRules() {
+    setRunningRules(true);
+    try {
+      await fetch('/api/recurring', { method: 'PATCH' });
+      router.refresh();
+    } finally {
+      setRunningRules(false);
+    }
   }
 
   const nowMs = Date.now();
@@ -239,6 +279,97 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
           })
         )}
       </div>
+
+      {/* Recurring Salaries, Retainers & SaaS Rules */}
+      {canManageRecurring && (
+        <div className="rounded-xl bg-white border border-slate-200 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Repeat className="h-4 w-4 text-blue-600" />
+              Recurring Expenses &amp; Retainers ({snapshot.recurringRules.length})
+            </h3>
+            <button
+              type="button"
+              onClick={handleRunDueRules}
+              disabled={runningRules}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {runningRules ? 'Running...' : 'Run Due Rules Now'}
+            </button>
+          </div>
+
+          <form onSubmit={handleCreateRule} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <select
+              value={recType}
+              onChange={(e) => setRecType(e.target.value as EntryType)}
+              className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+            >
+              <option value="DEBIT">DEBIT (Expense)</option>
+              <option value="CREDIT">CREDIT (Retainer)</option>
+            </select>
+            <input
+              type="text"
+              required
+              value={recTitle}
+              onChange={(e) => setRecTitle(e.target.value)}
+              placeholder="Title (e.g. Office Rent / Retainer)"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              required
+              min="0"
+              step="0.01"
+              value={recAmount}
+              onChange={(e) => setRecAmount(e.target.value)}
+              placeholder={`Amount (${currency})`}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <select
+              value={recFreq}
+              onChange={(e) => setRecFreq(e.target.value as 'MONTHLY' | 'WEEKLY')}
+              className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+            >
+              <option value="MONTHLY">Monthly</option>
+              <option value="WEEKLY">Weekly</option>
+            </select>
+            <div className="flex gap-2">
+              <input
+                type="date"
+                value={recDate}
+                onChange={(e) => setRecDate(e.target.value)}
+                className="flex-1 rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Add
+              </button>
+            </div>
+          </form>
+
+          <div className="divide-y divide-slate-100">
+            {snapshot.recurringRules.map((rule) => (
+              <div
+                key={rule.id}
+                className="py-2.5 flex items-center justify-between text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-slate-900">{rule.title}</span>
+                  <span className="ml-2 text-slate-500">
+                    ({rule.type} • {rule.frequency} • Next: {rule.next_run_date})
+                  </span>
+                </div>
+                <span className="font-bold text-slate-800">
+                  {formatMoney(rule.amount, currency)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

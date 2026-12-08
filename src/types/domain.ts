@@ -130,6 +130,10 @@ export interface LedgerEntry {
   approval_status: ApprovalStatus;
   description?: string;
   custom_data: Record<string, unknown>;
+  tax_amount?: number;
+  currency_code?: string;
+  exchange_rate?: number;
+  is_archived?: boolean;
   created_by?: string | null;
   approved_by?: string | null;
   approved_at?: string | null;
@@ -169,6 +173,42 @@ export interface SalaryAllocation {
   created_at: string;
 }
 
+export interface AuditLog {
+  id: string;
+  actor_id?: string | null;
+  actor_name: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  created_at: string;
+}
+
+export interface PettyCashAdvance {
+  id: string;
+  person_id: string;
+  amount: number;
+  given_date: string;
+  notes?: string;
+  given_by?: string | null;
+  created_at: string;
+}
+
+export interface RecurringRule {
+  id: string;
+  type: EntryType;
+  title: string;
+  amount: number;
+  category_id?: string | null;
+  team_id?: string | null;
+  project_id?: string | null;
+  is_overhead: boolean;
+  frequency: 'MONTHLY' | 'WEEKLY';
+  next_run_date: string;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface WorkspaceSnapshot {
   mode: 'supabase' | 'local';
   currentUser: Profile;
@@ -184,4 +224,7 @@ export interface WorkspaceSnapshot {
   notes: Note[];
   reminders: Reminder[];
   salaryAllocations: SalaryAllocation[];
+  auditLogs: AuditLog[];
+  pettyCashAdvances: PettyCashAdvance[];
+  recurringRules: RecurringRule[];
 }
