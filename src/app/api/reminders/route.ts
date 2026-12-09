@@ -21,7 +21,7 @@ export async function POST(request: Request) {
       entity_scope: body.entity_scope || null,
       entity_id: body.entity_id || null,
       repeat_rule: body.repeat_rule || null,
-      created_by: auth.snapshot.currentUser.id,
+      created_by: auth.currentUser.id,
     });
     return NextResponse.json(reminder, { status: 201 });
   } catch (error) {

@@ -20,12 +20,12 @@ export async function POST(request: Request) {
       amount: Number(body.amount),
       given_date: body.given_date || new Date().toISOString().slice(0, 10),
       notes: body.notes?.trim(),
-      given_by: auth.snapshot.currentUser.id,
+      given_by: auth.currentUser.id,
     });
 
     await recordAuditLog({
-      actor_id: auth.snapshot.currentUser.id,
-      actor_name: auth.snapshot.currentUser.full_name,
+      actor_id: auth.currentUser.id,
+      actor_name: auth.currentUser.full_name,
       action: 'CREATE',
       entity_type: 'PETTY_CASH_ADVANCE',
       entity_id: advance.id,

@@ -1,14 +1,16 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
+import { useWorkspaceMutate, useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { Plus, Users, UserPlus, Wallet } from 'lucide-react';
 import { computePettyCashBalances } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
+import { toast } from '@/components/ui';
 import type { PayType, UserRole, WorkspaceSnapshot } from '@/types/domain';
 
 export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const refreshWorkspace = useWorkspaceRefresh();
+  const mutateWorkspace = useWorkspaceMutate();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canManageTeams = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
   const isAdmin = snapshot.currentUser.role === 'ADMIN';
@@ -25,6 +27,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const [designation, setDesignation] = useState('');
   const [payType, setPayType] = useState<PayType>('MONTHLY');
   const [baseRate, setBaseRate] = useState('');
+  const [salaryDate, setSalaryDate] = useState('');
   const [savingMember, setSavingMember] = useState(false);
   const [advPersonId, setAdvPersonId] = useState(snapshot.profiles[0]?.id || '');
   const [advAmount, setAdvAmount] = useState('');
@@ -60,11 +63,18 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         const err = await res.json();
         throw new Error(err.error || 'Failed to add team');
       }
+      const created = await res.json();
       setTeamName('');
       setTeamDesc('');
-      await refreshWorkspace();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        teams: [...prev.teams, created],
+      }));
+      toast.success('Team created');
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Error');
+      const m = err instanceof Error ? err.message : 'Error';
+      setMsg(m);
+      toast.error(m);
     } finally {
       setSavingTeam(false);
     }
@@ -86,19 +96,28 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           designation,
           pay_type: payType,
           base_rate: Number(baseRate) || 0,
+          salary_date: salaryDate || undefined,
         }),
       });
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.error || 'Failed to add member');
       }
+      const created = await res.json();
       setFullName('');
       setEmail('');
       setDesignation('');
       setBaseRate('');
-      await refreshWorkspace();
+      setSalaryDate('');
+      mutateWorkspace((prev) => ({
+        ...prev,
+        profiles: [...prev.profiles, created],
+      }));
+      toast.success('Team member added');
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Error');
+      const m = err instanceof Error ? err.message : 'Error';
+      setMsg(m);
+      toast.error(m);
     } finally {
       setSavingMember(false);
     }
@@ -121,9 +140,12 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to record advance');
       setAdvAmount('');
       setAdvNotes('');
+      toast.success('Advance recorded');
       await refreshWorkspace();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Error');
+      const m = err instanceof Error ? err.message : 'Error';
+      setMsg(m);
+      toast.error(m);
     } finally {
       setSavingAdv(false);
     }
@@ -334,11 +356,22 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                   step="0.01"
                   value={baseRate}
                   onChange={(e) => setBaseRate(e.target.value)}
-                  placeholder="35000"
+                  placeholder={`Enter salary/rate amount (${currency})`}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Salary Date
+                </label>
+                <input
+                  type="date"
+                  value={salaryDate}
+                  onChange={(e) => setSalaryDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Designation
                 </label>
@@ -387,6 +420,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                       <p className="font-semibold text-slate-900">{m.full_name}</p>
                       <p className="text-xs text-slate-500">
                         {m.designation || 'Team Member'} • {m.email}
+                        {m.salary_date ? ` • Salary Date: ${m.salary_date}` : ''}
                       </p>
                     </td>
                     <td className="py-3 px-4 text-slate-700">
@@ -440,7 +474,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
               required
               value={advAmount}
               onChange={(e) => setAdvAmount(e.target.value)}
-              placeholder={`Advance (${currency}) *`}
+              placeholder={`Enter advance amount (${currency}) *`}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <input

@@ -1,56 +1,114 @@
 import { NextResponse } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { readLocalWorkspace } from '@/lib/data/local-store';
 import { getWorkspaceSnapshot } from '@/lib/data/repository';
-import type { UserRole, WorkspaceSnapshot } from '@/types/domain';
+import type { Profile, UserRole, WorkspaceSnapshot } from '@/types/domain';
 
 export async function requireApiAuth(
   allowedRoles?: UserRole[],
-  options?: { fastRead?: boolean }
+  options?: { fastRead?: boolean; includeSnapshot?: boolean }
 ): Promise<
-  | { ok: true; snapshot: WorkspaceSnapshot }
+  | { ok: true; currentUser: Profile; snapshot?: WorkspaceSnapshot }
   | { ok: false; response: NextResponse }
 > {
-  if (isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    if (!supabase) {
+  if (!isSupabaseConfigured()) {
+    if (options?.includeSnapshot) {
+      const snapshot = await getWorkspaceSnapshot();
+      if (allowedRoles && !allowedRoles.includes(snapshot.currentUser.role)) {
+        return {
+          ok: false,
+          response: NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 }),
+        };
+      }
+      return { ok: true, currentUser: snapshot.currentUser, snapshot };
+    }
+    const ws = await readLocalWorkspace();
+    if (allowedRoles && !allowedRoles.includes(ws.currentUser.role)) {
       return {
         ok: false,
-        response: NextResponse.json({ error: 'Auth unavailable.' }, { status: 500 }),
+        response: NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 }),
       };
     }
-
-    if (options?.fastRead) {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session?.user) {
-        return {
-          ok: false,
-          response: NextResponse.json({ error: 'Unauthorized.' }, { status: 401 }),
-        };
-      }
-    } else {
-      const {
-        data: { user },
-        error,
-      } = await supabase.auth.getUser();
-      if (error || !user) {
-        return {
-          ok: false,
-          response: NextResponse.json({ error: 'Unauthorized.' }, { status: 401 }),
-        };
-      }
-    }
+    return { ok: true, currentUser: ws.currentUser };
   }
 
-  const snapshot = await getWorkspaceSnapshot();
-  if (allowedRoles && !allowedRoles.includes(snapshot.currentUser.role)) {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'Auth unavailable.' }, { status: 500 }),
+    };
+  }
+
+  let userId: string | null = null;
+  let userEmail = '';
+  let userMetaName = '';
+
+  if (options?.fastRead) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) {
+      return {
+        ok: false,
+        response: NextResponse.json({ error: 'Unauthorized.' }, { status: 401 }),
+      };
+    }
+    userId = session.user.id;
+    userEmail = session.user.email || '';
+    userMetaName = (session.user.user_metadata?.full_name as string) || '';
+  } else {
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+    if (error || !user) {
+      return {
+        ok: false,
+        response: NextResponse.json({ error: 'Unauthorized.' }, { status: 401 }),
+      };
+    }
+    userId = user.id;
+    userEmail = user.email || '';
+    userMetaName = (user.user_metadata?.full_name as string) || '';
+  }
+
+  if (options?.includeSnapshot) {
+    const snapshot = await getWorkspaceSnapshot();
+    if (allowedRoles && !allowedRoles.includes(snapshot.currentUser.role)) {
+      return {
+        ok: false,
+        response: NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 }),
+      };
+    }
+    return { ok: true, currentUser: snapshot.currentUser, snapshot };
+  }
+
+  // Fast single-row profile lookup instead of fetching all 15 tables!
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+
+  const currentUser: Profile = profile || {
+    id: userId,
+    full_name: userMetaName || userEmail.split('@')[0] || 'User',
+    email: userEmail,
+    role: 'STAFF',
+    pay_type: 'MONTHLY',
+    base_rate: 0,
+    is_active: true,
+    created_at: new Date().toISOString(),
+  };
+
+  if (allowedRoles && !allowedRoles.includes(currentUser.role)) {
     return {
       ok: false,
       response: NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 }),
     };
   }
 
-  return { ok: true, snapshot };
+  return { ok: true, currentUser };
 }

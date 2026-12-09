@@ -268,3 +268,52 @@ test('computePettyCashBalances & computeTaxSummary calculate remaining float and
   assert.equal(tax.inputTaxOnDebits, 180);
   assert.equal(tax.netTaxPayable, 3420);
 });
+
+test('computeProjectPnL does not count PENDING credit entries as confirmed received', () => {
+  const project: Project = {
+    id: 'p2',
+    client_id: 'c1',
+    name: 'Website',
+    billing_type: 'ONE_TIME',
+    budget: 50000,
+    status: 'ACTIVE',
+    custom_data: {},
+    created_at: '',
+  };
+  const entries: LedgerEntry[] = [
+    {
+      id: 'c1',
+      type: 'CREDIT',
+      title: 'Advance',
+      amount: 20000,
+      entry_date: '2026-12-01',
+      project_id: 'p2',
+      payment_mode: 'UPI',
+      account_name: 'Bank',
+      is_overhead: false,
+      payment_status: 'PAID',
+      approval_status: 'APPROVED',
+      custom_data: {},
+      created_at: '',
+    },
+    {
+      id: 'c2',
+      type: 'CREDIT',
+      title: 'Milestone 2',
+      amount: 15000,
+      entry_date: '2026-12-05',
+      project_id: 'p2',
+      payment_mode: 'Bank Transfer',
+      account_name: 'Bank',
+      is_overhead: false,
+      payment_status: 'PENDING',
+      approval_status: 'APPROVED',
+      custom_data: {},
+      created_at: '',
+    },
+  ];
+  const pnl = computeProjectPnL(project, entries, []);
+  assert.equal(pnl.creditsReceived, 20000);
+  assert.equal(pnl.pendingInvoiced, 15000);
+  assert.equal(pnl.pendingBalance, 30000);
+});

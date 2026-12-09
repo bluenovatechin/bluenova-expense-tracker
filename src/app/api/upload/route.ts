@@ -12,7 +12,7 @@ export async function POST(request: Request) {
     const auth = await requireApiAuth();
     if (!auth.ok) return auth.response;
 
-    const rl = checkRateLimit(`upload:${auth.snapshot.currentUser.id}`, 30, 60_000);
+    const rl = checkRateLimit(`upload:${auth.currentUser.id}`, 30, 60_000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: 'Too many uploads. Please wait a minute.' },
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
       mime_type: saved.mimeType,
       size_bytes: saved.sizeBytes,
       storage_provider: provider,
-      uploaded_by: auth.snapshot.currentUser.id,
+      uploaded_by: auth.currentUser.id,
     });
 
     return NextResponse.json(attachment, { status: 201 });

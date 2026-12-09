@@ -43,6 +43,7 @@ export interface Profile {
   designation?: string;
   pay_type: PayType;
   base_rate: number;
+  salary_date?: string;
   phone?: string;
   is_active: boolean;
   created_at: string;
@@ -65,6 +66,7 @@ export interface Project {
   id: string;
   client_id: string;
   name: string;
+  product_type?: string;
   billing_type: BillingType;
   budget: number;
   status: ProjectStatus;

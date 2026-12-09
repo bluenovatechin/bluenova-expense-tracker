@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
-import { createTeam, getWorkspaceSnapshot } from '@/lib/data/repository';
+import { requireApiAuth } from '@/lib/auth-guard';
+import { createTeam, recordAuditLog } from '@/lib/data/repository';
 
 export async function POST(request: Request) {
   try {
-    const snapshot = await getWorkspaceSnapshot();
-    if (!['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role)) {
-      return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 });
-    }
+    const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     if (!body?.name?.trim()) {
       return NextResponse.json({ error: 'Team name is required.' }, { status: 400 });
@@ -16,6 +16,16 @@ export async function POST(request: Request) {
       description: body.description?.trim(),
       color: body.color,
     });
+
+    await recordAuditLog({
+      actor_id: auth.currentUser.id,
+      actor_name: auth.currentUser.full_name,
+      action: 'CREATE',
+      entity_type: 'TEAM',
+      entity_id: team.id,
+      summary: `Created team: ${team.name}`,
+    });
+
     return NextResponse.json(team, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create team';

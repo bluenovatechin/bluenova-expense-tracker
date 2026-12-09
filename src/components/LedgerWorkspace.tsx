@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
+import { useWorkspaceMutate, useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { clearDraft, loadDraft, saveDraft, useUnsavedGuard } from '@/lib/ux-safety';
 import {
   ArrowDownLeft,
@@ -34,6 +34,7 @@ interface LedgerWorkspaceProps {
 
 export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   const refreshWorkspace = useWorkspaceRefresh();
+  const mutateWorkspace = useWorkspaceMutate();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canApprove = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
 
@@ -226,8 +227,25 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
           }),
         });
         if (!res.ok) throw new Error((await res.json()).error || 'Failed to update entry');
+        mutateWorkspace((prev) => ({
+          ...prev,
+          ledgerEntries: prev.ledgerEntries.map((item) =>
+            item.id === editingEntry.id
+              ? {
+                  ...item,
+                  title: title.trim(),
+                  amount: Number(amount),
+                  tax_amount: Number(taxAmount) || 0,
+                  entry_date: entryDate,
+                  payment_mode: paymentMode,
+                  payment_status: paymentStatus,
+                  description: description.trim(),
+                }
+              : item
+          ),
+        }));
+        toast.success('Entry updated');
         setIsModalOpen(false);
-        await refreshWorkspace();
         return;
       }
 
@@ -261,6 +279,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
         throw new Error(created.error || 'Failed to save entry');
       }
 
+      let uploadedAttachment = null;
       if (selectedFile) {
         const fd = new FormData();
         fd.append('file', selectedFile);
@@ -273,25 +292,45 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
           const upErr = await upRes.json();
           throw new Error(upErr.error || 'Entry saved, but receipt upload failed');
         }
+        uploadedAttachment = await upRes.json();
       }
 
       clearDraft('ledger_new');
+      mutateWorkspace((prev) => ({
+        ...prev,
+        ledgerEntries: [created, ...prev.ledgerEntries],
+        attachments: uploadedAttachment
+          ? [uploadedAttachment, ...prev.attachments]
+          : prev.attachments,
+      }));
+      toast.success(`${entryType === 'CREDIT' ? 'Credit' : 'Debit'} entry saved`);
       setIsModalOpen(false);
-      await refreshWorkspace();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Something went wrong');
+      const m = err instanceof Error ? err.message : 'Something went wrong';
+      setErrorMsg(m);
+      toast.error(m);
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleApproval(entryId: string, status: 'APPROVED' | 'REJECTED') {
-    await fetch('/api/ledger', {
+    const res = await fetch('/api/ledger', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ entryId, approval_status: status }),
     });
-    await refreshWorkspace();
+    if (!res.ok) {
+      toast.error('Failed to update approval');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      ledgerEntries: prev.ledgerEntries.map((item) =>
+        item.id === entryId ? { ...item, approval_status: status } : item
+      ),
+    }));
+    toast.success(`Entry ${status.toLowerCase()}`);
   }
 
   function handleArchive(entryId: string) {
@@ -833,7 +872,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                     required
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    placeholder="0.00"
+                    placeholder={`Enter amount (${currency})`}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -926,7 +965,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                     min="0"
                     value={taxAmount}
                     onChange={(e) => setTaxAmount(e.target.value)}
-                    placeholder="0.00"
+                    placeholder={`Enter amount (${currency})`}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>

@@ -92,9 +92,9 @@ CREATE TRIGGER trg_teams_updated
   BEFORE UPDATE ON teams
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- 3. User Profiles (linked to Supabase auth.users)
+-- 3. User Profiles (directory + linked to Supabase auth.users on signup)
 CREATE TABLE IF NOT EXISTS profiles (
-  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   full_name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
   role user_role NOT NULL DEFAULT 'STAFF',
@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   designation TEXT,
   pay_type pay_type NOT NULL DEFAULT 'MONTHLY',
   base_rate NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  salary_date TEXT,
   phone TEXT,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -142,6 +143,7 @@ CREATE TABLE IF NOT EXISTS projects (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
+  product_type TEXT,
   billing_type billing_type NOT NULL DEFAULT 'ONE_TIME',
   budget NUMERIC(14, 2) NOT NULL DEFAULT 0,
   status project_status NOT NULL DEFAULT 'ACTIVE',
@@ -370,7 +372,8 @@ BEGIN
     NEW.email,
     assigned_role
   )
-  ON CONFLICT (id) DO NOTHING;
+  ON CONFLICT (email) DO UPDATE SET
+    full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name);
 
   RETURN NEW;
 END;

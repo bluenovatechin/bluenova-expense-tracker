@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
-import { createProject, getWorkspaceSnapshot } from '@/lib/data/repository';
+import { requireApiAuth } from '@/lib/auth-guard';
+import { createProject, recordAuditLog } from '@/lib/data/repository';
 
 export async function POST(request: Request) {
   try {
-    const snapshot = await getWorkspaceSnapshot();
-    if (!['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role)) {
-      return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 });
-    }
+    const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     if (!body?.client_id || !body?.name?.trim()) {
       return NextResponse.json({ error: 'Client and project name are required.' }, { status: 400 });
@@ -14,10 +14,21 @@ export async function POST(request: Request) {
     const project = await createProject({
       client_id: body.client_id,
       name: body.name.trim(),
+      product_type: body.product_type?.trim() || undefined,
       billing_type: body.billing_type || 'ONE_TIME',
       budget: Number(body.budget) || 0,
       description: body.description?.trim(),
     });
+
+    await recordAuditLog({
+      actor_id: auth.currentUser.id,
+      actor_name: auth.currentUser.full_name,
+      action: 'CREATE',
+      entity_type: 'PROJECT',
+      entity_id: project.id,
+      summary: `Created project: ${project.name}`,
+    });
+
     return NextResponse.json(project, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create project';

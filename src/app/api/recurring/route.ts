@@ -32,8 +32,8 @@ export async function POST(request: Request) {
     });
 
     await recordAuditLog({
-      actor_id: auth.snapshot.currentUser.id,
-      actor_name: auth.snapshot.currentUser.full_name,
+      actor_id: auth.currentUser.id,
+      actor_name: auth.currentUser.full_name,
       action: 'CREATE',
       entity_type: 'RECURRING_RULE',
       entity_id: rule.id,
@@ -52,7 +52,7 @@ export async function PATCH() {
     const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
     if (!auth.ok) return auth.response;
 
-    const generated = await runDueRecurringRules(auth.snapshot.currentUser.id);
+    const generated = await runDueRecurringRules(auth.currentUser.id);
     return NextResponse.json({ generated });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to run recurring rules';

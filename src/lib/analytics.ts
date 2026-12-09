@@ -13,6 +13,7 @@ export interface ProjectPnL {
   clientId: string;
   budget: number;
   creditsReceived: number;
+  pendingInvoiced: number;
   pendingBalance: number;
   directExpenses: number;
   allocatedPeopleCost: number;
@@ -50,7 +51,11 @@ export function computeProjectPnL(
   );
 
   const creditsReceived = validEntries
-    .filter((e) => e.type === 'CREDIT')
+    .filter((e) => e.type === 'CREDIT' && e.payment_status === 'PAID')
+    .reduce((sum, e) => sum + Number(e.amount), 0);
+
+  const pendingInvoiced = validEntries
+    .filter((e) => e.type === 'CREDIT' && e.payment_status !== 'PAID')
     .reduce((sum, e) => sum + Number(e.amount), 0);
 
   const directExpenses = validEntries
@@ -74,6 +79,7 @@ export function computeProjectPnL(
     clientId: project.client_id,
     budget,
     creditsReceived,
+    pendingInvoiced,
     pendingBalance,
     directExpenses,
     allocatedPeopleCost,
@@ -113,7 +119,7 @@ export function computeExecutiveSummary(
 ): ExecutiveSummary {
   const valid = ledgerEntries.filter((e) => e.approval_status !== 'REJECTED');
   const totalCredits = valid
-    .filter((e) => e.type === 'CREDIT')
+    .filter((e) => e.type === 'CREDIT' && e.payment_status === 'PAID')
     .reduce((sum, e) => sum + Number(e.amount), 0);
   const totalDirectProjectDebits = valid
     .filter((e) => e.type === 'DEBIT' && !e.is_overhead)

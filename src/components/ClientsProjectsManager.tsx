@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
+import React, { useEffect, useState } from 'react';
+import { useWorkspaceMutate, useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import {
   AlertTriangle,
   BellPlus,
   Briefcase,
   Check,
+  CheckCircle2,
   Copy,
+  FileText,
   MessageSquarePlus,
   Plus,
+  Printer,
   Send,
   Trash2,
   UserCheck,
@@ -17,10 +20,20 @@ import {
 } from 'lucide-react';
 import { computeProjectPnL } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
+import { toast } from '@/components/ui';
 import type { BillingType, Project, WorkspaceSnapshot } from '@/types/domain';
+
+const PRODUCT_TYPES = [
+  'Digital Marketing',
+  'Website',
+  'Custom CRM Software',
+  'AI Review (BlueNova Product)',
+  'Another',
+] as const;
 
 export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const refreshWorkspace = useWorkspaceRefresh();
+  const mutateWorkspace = useWorkspaceMutate();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canManage = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
 
@@ -35,22 +48,39 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   // Add Project Form
   const [projClientId, setProjClientId] = useState(snapshot.clients[0]?.id || '');
   const [projName, setProjName] = useState('');
+  const [productType, setProductType] = useState<string>('Digital Marketing');
+  const [customProductType, setCustomProductType] = useState('');
   const [billingType, setBillingType] = useState<BillingType>('ONE_TIME');
   const [budget, setBudget] = useState('');
   const [projDesc, setProjDesc] = useState('');
   const [savingProj, setSavingProj] = useState(false);
+  const [invoiceProject, setInvoiceProject] = useState<Project | null>(null);
 
   // Active Project Drawer (Allocations, Notes, Payment Request, Reminder)
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [allocPersonId, setAllocPersonId] = useState(snapshot.profiles[0]?.id || '');
-  const [allocPercent, setAllocPercent] = useState('50');
-  const [allocMonth, setAllocMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [allocAmount, setAllocAmount] = useState('');
+  const [allocDate, setAllocDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [allocNotes, setAllocNotes] = useState('');
   const [noteContent, setNoteContent] = useState('');
   const [remTitle, setRemTitle] = useState('');
   const [remDue, setRemDue] = useState(() => new Date().toISOString().slice(0, 16));
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Quick Record Payment Received state
+  const [paymentProject, setPaymentProject] = useState<Project | null>(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payMode, setPayMode] = useState('Bank Transfer');
+  const [payNotes, setPayNotes] = useState('');
+  const [savingPayment, setSavingPayment] = useState(false);
+
+  useEffect(() => {
+    if (!projClientId && snapshot.clients.length > 0) {
+      setProjClientId(snapshot.clients[0].id);
+    }
+  }, [projClientId, snapshot.clients]);
 
   async function handleAddClient(e: React.FormEvent) {
     e.preventDefault();
@@ -69,14 +99,22 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
         }),
       });
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to add client');
+      const created = await res.json();
       setClientName('');
       setCompanyName('');
       setClientEmail('');
       setClientPhone('');
       setStorePlatform('');
-      await refreshWorkspace();
+      if (created?.id) setProjClientId(created.id);
+      mutateWorkspace((prev) => ({
+        ...prev,
+        clients: [...prev.clients, created],
+      }));
+      toast.success('Client saved');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error');
+      const m = err instanceof Error ? err.message : 'Error';
+      setErrorMsg(m);
+      toast.error(m);
     } finally {
       setSavingClient(false);
     }
@@ -87,24 +125,37 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     setSavingProj(true);
     setErrorMsg('');
     try {
+      const resolvedProductType =
+        productType === 'Another'
+          ? customProductType.trim() || 'Custom Service'
+          : productType;
       const res = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           client_id: projClientId,
           name: projName,
+          product_type: resolvedProductType,
           billing_type: billingType,
           budget: Number(budget) || 0,
           description: projDesc,
         }),
       });
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to add project');
+      const created = await res.json();
       setProjName('');
+      setCustomProductType('');
       setBudget('');
       setProjDesc('');
-      await refreshWorkspace();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        projects: [created, ...prev.projects],
+      }));
+      toast.success('Project created');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error');
+      const m = err instanceof Error ? err.message : 'Error';
+      setErrorMsg(m);
+      toast.error(m);
     } finally {
       setSavingProj(false);
     }
@@ -114,22 +165,55 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     e.preventDefault();
     if (!activeProject) return;
     const person = snapshot.profiles.find((p) => p.id === allocPersonId);
-    const pct = Number(allocPercent) || 0;
-    const computedAmount = person ? (Number(person.base_rate) * pct) / 100 : 0;
+    const amountNum = Number(allocAmount) || 0;
+    if (amountNum <= 0) {
+      toast.error('Please enter a valid amount');
+      return;
+    }
 
-    await fetch('/api/allocations', {
+    const baseRate = Number(person?.base_rate) || 0;
+    const pct = baseRate > 0 ? Math.min(100, Math.round((amountNum / baseRate) * 100)) : 100;
+
+    const res = await fetch('/api/allocations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         project_id: activeProject.id,
         person_id: allocPersonId,
-        month_key: allocMonth,
+        month_key: allocDate,
         allocation_percent: pct,
-        allocated_amount: computedAmount,
+        allocated_amount: amountNum,
         notes: allocNotes,
       }),
     });
+    if (!res.ok) {
+      toast.error('Failed to allocate cost');
+      return;
+    }
+    setAllocAmount('');
     setAllocNotes('');
+    toast.success('People cost allocated');
+    await refreshWorkspace();
+  }
+
+  async function handleConfirmPendingCredit(entryId: string, title: string, amount: number, entryDate: string, paymentMode: string) {
+    const res = await fetch('/api/ledger', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: entryId,
+        title,
+        amount,
+        entry_date: entryDate,
+        payment_mode: paymentMode,
+        payment_status: 'PAID',
+      }),
+    });
+    if (!res.ok) {
+      toast.error('Could not confirm payment');
+      return;
+    }
+    toast.success('Pending payment confirmed as Received');
     await refreshWorkspace();
   }
 
@@ -203,6 +287,45 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     setTimeout(() => setCopiedMsg(false), 2500);
   }
 
+  async function handleConfirmPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!paymentProject) return;
+    setSavingPayment(true);
+    try {
+      const creditCategory = snapshot.categories.find(
+        (c) => c.type === 'CREDIT' && c.is_active
+      );
+      const res = await fetch('/api/ledger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'CREDIT',
+          title: `Payment received — ${paymentProject.name}`,
+          amount: Number(payAmount),
+          entry_date: payDate,
+          category_id: creditCategory?.id || null,
+          payment_mode: payMode,
+          account_name: payMode === 'Cash' ? 'Petty Cash' : 'Company Bank',
+          client_id: paymentProject.client_id,
+          project_id: paymentProject.id,
+          is_overhead: false,
+          payment_status: 'PAID',
+          description: payNotes.trim() || 'Client payment confirmed from Projects view',
+        }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || 'Failed to record payment');
+      toast.success('Client payment confirmed and added to Ledger');
+      setPaymentProject(null);
+      setPayAmount('');
+      setPayNotes('');
+      await refreshWorkspace();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to confirm payment');
+    } finally {
+      setSavingPayment(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -237,14 +360,18 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-slate-900">{project.name}</h3>
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                      {project.billing_type}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-slate-900 text-base">
+                      {client?.company_name || client?.name || project.name}
+                    </h3>
+                    <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                      {project.product_type || project.name} • {project.billing_type}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {client?.name || 'Unknown Client'}
+                    {client?.phone ? ` • ${client.phone}` : ''}
+                    {client?.email ? ` • ${client.email}` : ''}
                     {client?.store_platform ? ` • ${client.store_platform}` : ''}
                   </p>
                 </div>
@@ -295,27 +422,60 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-xs text-slate-500">
-                  Pending from client:{' '}
-                  <strong className="text-slate-800">
-                    {formatMoney(pnl.pendingBalance, currency)}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveProject(project);
-                    setRemTitle(
-                      `Follow up with ${client?.name || 'client'} for ${formatMoney(
-                        pnl.pendingBalance,
-                        currency
-                      )} (${project.name})`
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  Manage Cost, Notes & Follow-up
-                </button>
+                <div className="text-xs text-slate-500 space-y-0.5">
+                  <p>
+                    Remaining to collect:{' '}
+                    <strong className="text-slate-800">
+                      {formatMoney(pnl.pendingBalance, currency)}
+                    </strong>
+                  </p>
+                  {pnl.pendingInvoiced > 0 && (
+                    <p className="text-amber-700 font-medium">
+                      Unconfirmed pending entries: {formatMoney(pnl.pendingInvoiced, currency)}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentProject(project);
+                        setPayAmount(
+                          pnl.pendingBalance > 0 ? String(pnl.pendingBalance) : ''
+                        );
+                        setPayNotes('');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Confirm Payment
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceProject(project)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Invoice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveProject(project);
+                      setRemTitle(
+                        `Follow up with ${client?.name || 'client'} for ${formatMoney(
+                          pnl.pendingBalance,
+                          currency
+                        )} (${project.name})`
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    Manage Cost, Notes &amp; Follow-up
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -409,6 +569,27 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <select
+                value={productType}
+                onChange={(e) => setProductType(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {PRODUCT_TYPES.map((pt) => (
+                  <option key={pt} value={pt}>
+                    {pt === 'Another' ? 'Another (Custom Label)' : pt}
+                  </option>
+                ))}
+              </select>
+              {productType === 'Another' && (
+                <input
+                  type="text"
+                  required
+                  value={customProductType}
+                  onChange={(e) => setCustomProductType(e.target.value)}
+                  placeholder="Enter custom product / service label *"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              )}
+              <select
                 value={billingType}
                 onChange={(e) => setBillingType(e.target.value as BillingType)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
@@ -423,7 +604,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 required
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
-                placeholder={`Budget (${currency}) *`}
+                placeholder={`Enter budget amount (${currency}) *`}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <input
@@ -472,6 +653,115 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             </div>
 
             <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
+              {/* 0. Client Payments Breakdown & Confirm Pending */}
+              {(() => {
+                const pnl = computeProjectPnL(
+                  activeProject,
+                  snapshot.ledgerEntries,
+                  snapshot.salaryAllocations
+                );
+                const creditEntries = snapshot.ledgerEntries.filter(
+                  (e) =>
+                    e.project_id === activeProject.id &&
+                    e.type === 'CREDIT' &&
+                    e.approval_status !== 'REJECTED'
+                );
+                return (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Client Payments Breakdown
+                      </h4>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentProject(activeProject);
+                            setPayAmount(
+                              pnl.pendingBalance > 0 ? String(pnl.pendingBalance) : ''
+                            );
+                            setPayNotes('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Record New Payment
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="rounded-lg bg-white p-2.5 border border-slate-200">
+                        <p className="text-slate-500">Agreed Budget</p>
+                        <p className="font-bold text-slate-900 mt-0.5">
+                          {formatMoney(pnl.budget, currency)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white p-2.5 border border-slate-200">
+                        <p className="text-slate-500">Confirmed Received</p>
+                        <p className="font-bold text-emerald-700 mt-0.5">
+                          {formatMoney(pnl.creditsReceived, currency)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white p-2.5 border border-slate-200">
+                        <p className="text-slate-500">Pending Balance</p>
+                        <p className="font-bold text-amber-700 mt-0.5">
+                          {formatMoney(pnl.pendingBalance, currency)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {creditEntries.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {creditEntries.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-semibold text-slate-800">{entry.title}</span>
+                              <span className="text-slate-500 ml-2">
+                                {entry.entry_date} • {entry.payment_mode}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-emerald-700">
+                                {formatMoney(entry.amount, currency)}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  entry.payment_status === 'PAID'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}
+                              >
+                                {entry.payment_status}
+                              </span>
+                              {canManage && entry.payment_status !== 'PAID' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleConfirmPendingCredit(
+                                      entry.id,
+                                      entry.title,
+                                      entry.amount,
+                                      entry.entry_date,
+                                      entry.payment_mode
+                                    )
+                                  }
+                                  className="rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  Confirm Received
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* 1. Payment Request Generator */}
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -586,16 +876,18 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                     <input
                       type="number"
                       min="1"
-                      max="100"
-                      value={allocPercent}
-                      onChange={(e) => setAllocPercent(e.target.value)}
-                      placeholder="% Split"
+                      step="0.01"
+                      required
+                      value={allocAmount}
+                      onChange={(e) => setAllocAmount(e.target.value)}
+                      placeholder={`Amount (${currency})`}
                       className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
                     />
                     <input
-                      type="month"
-                      value={allocMonth}
-                      onChange={(e) => setAllocMonth(e.target.value)}
+                      type="date"
+                      required
+                      value={allocDate}
+                      onChange={(e) => setAllocDate(e.target.value)}
                       className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
                     />
                     <button
@@ -688,6 +980,278 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
           </div>
         </div>
       )}
+
+      {/* Confirm Client Payment Modal */}
+      {paymentProject && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Confirm Payment Received
+                </h3>
+                <p className="text-xs text-slate-500">{paymentProject.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentProject(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmPayment} className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Amount Received ({currency}) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  placeholder={`Enter amount received (${currency})`}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Payment Mode
+                  </label>
+                  <select
+                    value={payMode}
+                    onChange={(e) => setPayMode(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="UPI">UPI</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Card">Card</option>
+                    <option value="Cheque">Cheque</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Notes / Transaction Reference
+                </label>
+                <input
+                  type="text"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  placeholder="e.g. NEFT ref #12345"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentProject(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPayment}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {savingPayment ? 'Saving...' : 'Confirm Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Client Tax / GST Invoice Modal */}
+      {invoiceProject && (() => {
+        const client = snapshot.clients.find((c) => c.id === invoiceProject.client_id);
+        const pnl = computeProjectPnL(
+          invoiceProject,
+          snapshot.ledgerEntries,
+          snapshot.salaryAllocations
+        );
+        const projectCredits = snapshot.ledgerEntries.filter(
+          (e) =>
+            e.project_id === invoiceProject.id &&
+            e.type === 'CREDIT' &&
+            e.payment_status === 'PAID' &&
+            e.approval_status !== 'REJECTED'
+        );
+        const totalTax = projectCredits.reduce((s, e) => s + Number(e.tax_amount || 0), 0);
+        const s = snapshot.storeProfile;
+        const invNo = `INV-${new Date().toISOString().slice(0, 7).replace('-', '')}-${invoiceProject.id.slice(-4).toUpperCase()}`;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 print:hidden">
+                <h3 className="text-base font-bold text-slate-900">
+                  Client Tax / Payment Invoice
+                </h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Print / Save PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceProject(null)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-5 text-sm">
+                <div className="flex flex-wrap justify-between gap-4 border-b border-slate-200 pb-4">
+                  <div>
+                    <h4 className="text-lg font-bold text-slate-900">{s.business_name}</h4>
+                    {s.address && <p className="text-xs text-slate-500">{s.address}</p>}
+                    {s.tax_id && (
+                      <p className="text-xs font-semibold text-slate-700 mt-1">
+                        GST / Tax ID: {s.tax_id}
+                      </p>
+                    )}
+                    {s.phone && <p className="text-xs text-slate-500">{s.phone}</p>}
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                      TAX INVOICE / RECEIPT
+                    </p>
+                    <p className="font-bold text-slate-900 mt-1">{invNo}</p>
+                    <p className="text-xs text-slate-500">
+                      Date: {new Date().toISOString().slice(0, 10)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+                    <p className="font-bold text-slate-500 uppercase">Billed To</p>
+                    <p className="font-bold text-slate-900 text-sm mt-1">
+                      {client?.company_name || client?.name || 'Client'}
+                    </p>
+                    {client?.name && <p className="text-slate-600">{client.name}</p>}
+                    {client?.phone && <p className="text-slate-600">{client.phone}</p>}
+                    {client?.email && <p className="text-slate-600">{client.email}</p>}
+                    {client?.tax_id && (
+                      <p className="text-slate-700 font-medium mt-1">GST: {client.tax_id}</p>
+                    )}
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+                    <p className="font-bold text-slate-500 uppercase">Project &amp; Service</p>
+                    <p className="font-bold text-slate-900 text-sm mt-1">
+                      {invoiceProject.name}
+                    </p>
+                    <p className="text-slate-600">
+                      Type: {invoiceProject.product_type || invoiceProject.billing_type}
+                    </p>
+                    <p className="text-slate-600">
+                      Status:{' '}
+                      <strong>
+                        {pnl.pendingBalance <= 0
+                          ? 'PAID IN FULL'
+                          : pnl.creditsReceived > 0
+                          ? 'PARTIALLY PAID'
+                          : 'PENDING'}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+
+                <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-600">
+                      <th className="py-2 px-3 text-left">Description</th>
+                      <th className="py-2 px-3 text-left">Date / Mode</th>
+                      <th className="py-2 px-3 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    <tr>
+                      <td className="py-2 px-3 font-medium">
+                        Agreed Project Budget ({invoiceProject.product_type || invoiceProject.name})
+                      </td>
+                      <td className="py-2 px-3 text-slate-500">{invoiceProject.billing_type}</td>
+                      <td className="py-2 px-3 text-right font-semibold">
+                        {formatMoney(pnl.budget, currency)}
+                      </td>
+                    </tr>
+                    {projectCredits.map((c) => (
+                      <tr key={c.id}>
+                        <td className="py-2 px-3 text-emerald-700">Payment Received: {c.title}</td>
+                        <td className="py-2 px-3 text-slate-500">
+                          {c.entry_date} • {c.payment_mode}
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">
+                          - {formatMoney(c.amount, currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <div className="flex flex-col items-end gap-1 text-xs pt-2 border-t border-slate-200">
+                  <p>
+                    Total Confirmed Received:{' '}
+                    <strong className="text-emerald-700">
+                      {formatMoney(pnl.creditsReceived, currency)}
+                    </strong>
+                  </p>
+                  {totalTax > 0 && (
+                    <p>
+                      Included GST / Tax: <strong>{formatMoney(totalTax, currency)}</strong>
+                    </p>
+                  )}
+                  <p className="text-sm font-bold text-slate-900">
+                    Balance Due: {formatMoney(pnl.pendingBalance, currency)}
+                  </p>
+                </div>
+
+                {(s.bank_details || s.upi_id) && (
+                  <div className="rounded-lg bg-slate-50 p-3 border border-slate-200 text-xs text-slate-600">
+                    {s.bank_details && <p>Bank: {s.bank_details}</p>}
+                    {s.upi_id && <p>UPI: {s.upi_id}</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

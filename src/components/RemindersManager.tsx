@@ -340,7 +340,7 @@ export function RemindersManager({ snapshot }: { snapshot: WorkspaceSnapshot }) 
               step="0.01"
               value={recAmount}
               onChange={(e) => setRecAmount(e.target.value)}
-              placeholder={`Amount (${currency})`}
+              placeholder={`Enter amount (${currency})`}
               className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
             <select

@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
-import { createClient, getWorkspaceSnapshot } from '@/lib/data/repository';
+import { requireApiAuth } from '@/lib/auth-guard';
+import { createClient, recordAuditLog } from '@/lib/data/repository';
 
 export async function POST(request: Request) {
   try {
-    const snapshot = await getWorkspaceSnapshot();
-    if (!['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role)) {
-      return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 });
-    }
+    const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     if (!body?.name?.trim()) {
       return NextResponse.json({ error: 'Client name is required.' }, { status: 400 });
@@ -20,6 +20,16 @@ export async function POST(request: Request) {
       tax_id: body.tax_id?.trim(),
       address: body.address?.trim(),
     });
+
+    await recordAuditLog({
+      actor_id: auth.currentUser.id,
+      actor_name: auth.currentUser.full_name,
+      action: 'CREATE',
+      entity_type: 'CLIENT',
+      entity_id: client.id,
+      summary: `Created client: ${client.name}`,
+    });
+
     return NextResponse.json(client, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create client';

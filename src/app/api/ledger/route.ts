@@ -14,9 +14,9 @@ export async function POST(request: Request) {
   try {
     const auth = await requireApiAuth();
     if (!auth.ok) return auth.response;
-    const { snapshot } = auth;
+    const { currentUser } = auth;
 
-    const rl = checkRateLimit(`ledger:${snapshot.currentUser.id}`, 60, 60_000);
+    const rl = checkRateLimit(`ledger:${currentUser.id}`, 60, 60_000);
     if (!rl.allowed) {
       return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
     }
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Valid title and non-negative amount are required.' }, { status: 400 });
     }
 
-    const isPrivileged = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
+    const isPrivileged = ['ADMIN', 'MANAGER'].includes(currentUser.role);
     const exchangeRate = Number(body.exchange_rate) > 0 ? Number(body.exchange_rate) : 1;
     const baseAmount = Number(body.amount) * exchangeRate;
 
@@ -51,16 +51,16 @@ export async function POST(request: Request) {
       description: body.description?.trim() || '',
       custom_data: body.custom_data || {},
       tax_amount: Number(body.tax_amount) || 0,
-      currency_code: body.currency_code || snapshot.storeProfile.currency || 'INR',
+      currency_code: body.currency_code || 'INR',
       exchange_rate: exchangeRate,
-      created_by: snapshot.currentUser.id,
-      approved_by: isPrivileged ? snapshot.currentUser.id : null,
+      created_by: currentUser.id,
+      approved_by: isPrivileged ? currentUser.id : null,
       approved_at: isPrivileged ? new Date().toISOString() : null,
     });
 
     await recordAuditLog({
-      actor_id: snapshot.currentUser.id,
-      actor_name: snapshot.currentUser.full_name,
+      actor_id: currentUser.id,
+      actor_name: currentUser.full_name,
       action: 'CREATE',
       entity_type: 'LEDGER_ENTRY',
       entity_id: entry.id,
@@ -79,17 +79,17 @@ export async function PATCH(request: Request) {
   try {
     const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
     if (!auth.ok) return auth.response;
-    const { snapshot } = auth;
+    const { currentUser } = auth;
 
     const body = await request.json();
     if (!body?.entryId || !['APPROVED', 'REJECTED'].includes(body?.approval_status)) {
       return NextResponse.json({ error: 'entryId and valid approval_status are required.' }, { status: 400 });
     }
-    await updateLedgerApproval(body.entryId, body.approval_status, snapshot.currentUser.id);
+    await updateLedgerApproval(body.entryId, body.approval_status, currentUser.id);
 
     await recordAuditLog({
-      actor_id: snapshot.currentUser.id,
-      actor_name: snapshot.currentUser.full_name,
+      actor_id: currentUser.id,
+      actor_name: currentUser.full_name,
       action: body.approval_status,
       entity_type: 'LEDGER_ENTRY',
       entity_id: body.entryId,
@@ -108,7 +108,7 @@ export async function PUT(request: Request) {
   try {
     const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
     if (!auth.ok) return auth.response;
-    const { snapshot } = auth;
+    const { currentUser } = auth;
 
     const body = await request.json();
     if (!body?.id || !body?.title?.trim() || Number(body?.amount) < 0) {
@@ -126,8 +126,8 @@ export async function PUT(request: Request) {
     });
 
     await recordAuditLog({
-      actor_id: snapshot.currentUser.id,
-      actor_name: snapshot.currentUser.full_name,
+      actor_id: currentUser.id,
+      actor_name: currentUser.full_name,
       action: 'UPDATE',
       entity_type: 'LEDGER_ENTRY',
       entity_id: body.id,
@@ -146,7 +146,7 @@ export async function DELETE(request: Request) {
   try {
     const auth = await requireApiAuth(['ADMIN']);
     if (!auth.ok) return auth.response;
-    const { snapshot } = auth;
+    const { currentUser } = auth;
 
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
@@ -156,8 +156,8 @@ export async function DELETE(request: Request) {
 
     await archiveLedgerEntry(id);
     await recordAuditLog({
-      actor_id: snapshot.currentUser.id,
-      actor_name: snapshot.currentUser.full_name,
+      actor_id: currentUser.id,
+      actor_name: currentUser.full_name,
       action: 'ARCHIVE',
       entity_type: 'LEDGER_ENTRY',
       entity_id: id,

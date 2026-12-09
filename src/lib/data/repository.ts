@@ -259,6 +259,7 @@ export async function createTeamMember(input: {
   designation?: string;
   pay_type: 'MONTHLY' | 'HOURLY' | 'PER_PROJECT';
   base_rate: number;
+  salary_date?: string;
 }): Promise<Profile> {
   if (!isSupabaseConfigured()) {
     const ws = await readLocalWorkspace();
@@ -271,6 +272,7 @@ export async function createTeamMember(input: {
       designation: input.designation,
       pay_type: input.pay_type,
       base_rate: Number(input.base_rate) || 0,
+      salary_date: input.salary_date,
       is_active: true,
       created_at: new Date().toISOString(),
     };
@@ -283,7 +285,13 @@ export async function createTeamMember(input: {
   if (!supabase) throw new Error('Supabase client unavailable');
   const { data, error } = await supabase
     .from('profiles')
-    .insert(input)
+    .upsert(
+      {
+        id: crypto.randomUUID(),
+        ...input,
+      },
+      { onConflict: 'email' }
+    )
     .select()
     .single();
   if (error) throw error;
@@ -530,6 +538,7 @@ export async function createClient(input: {
 export async function createProject(input: {
   client_id: string;
   name: string;
+  product_type?: string;
   billing_type: BillingType;
   budget: number;
   description?: string;
@@ -540,6 +549,7 @@ export async function createProject(input: {
       id: newId('project'),
       client_id: input.client_id,
       name: input.name,
+      product_type: input.product_type,
       billing_type: input.billing_type,
       budget: Number(input.budget) || 0,
       status: 'ACTIVE',

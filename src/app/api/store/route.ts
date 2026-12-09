@@ -11,8 +11,8 @@ export async function PATCH(request: Request) {
     const updated = await updateStoreProfile(body);
 
     await recordAuditLog({
-      actor_id: auth.snapshot.currentUser.id,
-      actor_name: auth.snapshot.currentUser.full_name,
+      actor_id: auth.currentUser.id,
+      actor_name: auth.currentUser.full_name,
       action: 'UPDATE',
       entity_type: 'STORE_PROFILE',
       entity_id: updated.id,

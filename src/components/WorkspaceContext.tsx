@@ -15,6 +15,7 @@ import type { WorkspaceSnapshot } from '@/types/domain';
 interface WorkspaceContextValue {
   snapshot: WorkspaceSnapshot;
   refreshWorkspace: () => Promise<void>;
+  mutateWorkspace: (updater: (prev: WorkspaceSnapshot) => WorkspaceSnapshot) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -23,6 +24,20 @@ const CACHE_KEY = 'bn_workspace_cache_v1';
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
+
+  const mutateWorkspace = useCallback(
+    (updater: (prev: WorkspaceSnapshot) => WorkspaceSnapshot) => {
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    []
+  );
 
   const refreshWorkspace = useCallback(async () => {
     try {
@@ -66,7 +81,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <WorkspaceContext.Provider value={{ snapshot, refreshWorkspace }}>
+    <WorkspaceContext.Provider value={{ snapshot, refreshWorkspace, mutateWorkspace }}>
       <AppShell
         mode={snapshot.mode}
         currentUser={snapshot.currentUser}
@@ -92,4 +107,12 @@ export function useWorkspaceRefresh(): () => Promise<void> {
     throw new Error('useWorkspaceRefresh must be used inside WorkspaceProvider');
   }
   return ctx.refreshWorkspace;
+}
+
+export function useWorkspaceMutate() {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspaceMutate must be used inside WorkspaceProvider');
+  }
+  return ctx.mutateWorkspace;
 }
