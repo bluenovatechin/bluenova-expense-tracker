@@ -60,6 +60,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const [projDesc, setProjDesc] = useState('');
   const [savingProj, setSavingProj] = useState(false);
   const [invoiceProject, setInvoiceProject] = useState<Project | null>(null);
+  const [invoiceEntryId, setInvoiceEntryId] = useState<string>('ALL');
   const [invoicePaperSize, setInvoicePaperSize] = useState<'A4' | 'Letter' | 'A5'>('A4');
 
   // Active Project Drawer (Allocations, Notes, Payment Request, Reminder)
@@ -598,7 +599,10 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                   )}
                   <button
                     type="button"
-                    onClick={() => setInvoiceProject(project)}
+                    onClick={() => {
+                      setInvoiceProject(project);
+                      setInvoiceEntryId('ALL');
+                    }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     <FileText className="h-3.5 w-3.5" />
@@ -1389,32 +1393,69 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             e.payment_status === 'PAID' &&
             e.approval_status !== 'REJECTED'
         );
-        const totalTax = projectCredits.reduce((s, e) => s + Number(e.tax_amount || 0), 0);
+        const selectedBill =
+          invoiceEntryId !== 'ALL'
+            ? projectCredits.find((c) => c.id === invoiceEntryId) || null
+            : null;
         const s = snapshot.storeProfile;
-        const invNo = `INV-${new Date().toISOString().slice(0, 7).replace('-', '')}-${invoiceProject.id.slice(-4).toUpperCase()}`;
+        const invNo = selectedBill
+          ? `INV-${selectedBill.entry_date.replace(/-/g, '')}-${selectedBill.id.slice(-4).toUpperCase()}`
+          : `INV-${new Date().toISOString().slice(0, 7).replace('-', '')}-${invoiceProject.id.slice(-4).toUpperCase()}`;
+
+        const invDate = selectedBill ? selectedBill.entry_date : new Date().toISOString().slice(0, 10);
+        const subtotal = selectedBill ? Number(selectedBill.amount) : pnl.budget;
+        const billTax = selectedBill
+          ? Number(selectedBill.tax_amount || 0)
+          : projectCredits.reduce((sum, e) => sum + Number(e.tax_amount || 0), 0);
+        const netBase = Math.max(0, subtotal - billTax);
+        const paidOnThisInvoice = selectedBill ? Number(selectedBill.amount) : pnl.creditsReceived;
+        const balanceDue = selectedBill ? 0 : pnl.pendingBalance;
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto print:static print:bg-white print:p-0 print:block"
             role="dialog"
             aria-modal="true"
           >
-            <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8 print:shadow-none print:border-none print:my-0 print:max-w-none">
-              <style>{`@media print { @page { size: ${invoicePaperSize}; margin: 12mm; } }`}</style>
+            <style>{`
+              @media print {
+                @page { size: ${invoicePaperSize}; margin: 12mm; }
+                body * { visibility: hidden; }
+                #bn-printable-invoice, #bn-printable-invoice * { visibility: visible; }
+                #bn-printable-invoice { position: absolute; left: 0; top: 0; width: 100%; }
+              }
+            `}</style>
+            <div
+              id="bn-printable-invoice"
+              className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8 print:shadow-none print:border-none print:my-0 print:max-w-none print:rounded-none"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-b border-slate-200 print:hidden">
                 <h3 className="text-base font-bold text-slate-900">
-                  Client Tax / Payment Invoice
+                  Standardized Tax Invoice
                 </h3>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={invoiceEntryId}
+                    onChange={(e) => setInvoiceEntryId(e.target.value)}
+                    aria-label="Select individual bill or full project"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-medium max-w-[200px]"
+                  >
+                    <option value="ALL">Full Project Summary</option>
+                    {projectCredits.map((c, idx) => (
+                      <option key={c.id} value={c.id}>
+                        Bill #{idx + 1}: {c.title} ({formatMoney(c.amount, currency)})
+                      </option>
+                    ))}
+                  </select>
                   <select
                     value={invoicePaperSize}
                     onChange={(e) => setInvoicePaperSize(e.target.value as 'A4' | 'Letter' | 'A5')}
                     aria-label="Invoice paper size"
                     className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-medium"
                   >
-                    <option value="A4">A4 (210 × 297 mm)</option>
-                    <option value="Letter">Letter (8.5 × 11 in)</option>
-                    <option value="A5">A5 (148 × 210 mm)</option>
+                    <option value="A4">A4</option>
+                    <option value="Letter">Letter</option>
+                    <option value="A5">A5</option>
                   </select>
                   <button
                     type="button"
@@ -1433,132 +1474,166 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 </div>
               </div>
 
-              <div className="p-6 space-y-5 text-sm">
-                <div className="flex flex-wrap justify-between gap-4 border-b border-slate-200 pb-4">
-                  <div className="flex items-start gap-3">
+              <div className="p-8 space-y-6 text-sm bg-white text-slate-900">
+                {/* Brand Header */}
+                <div className="flex justify-between items-start gap-6 border-b-2 border-slate-900 pb-5">
+                  <div className="flex items-start gap-3.5">
                     <img
                       src={s.logo_url || '/logo.png'}
                       alt={s.business_name}
-                      className="h-12 w-12 rounded-xl object-contain border border-slate-200 bg-slate-50 p-1 shrink-0"
+                      className="h-14 w-14 rounded-lg object-contain border border-slate-200 p-1 shrink-0"
                     />
-                    <div>
-                      <h4 className="text-lg font-bold text-slate-900">{s.business_name}</h4>
-                      {s.address && <p className="text-xs text-slate-500">{s.address}</p>}
+                    <div className="space-y-0.5">
+                      <h4 className="text-xl font-bold tracking-tight text-slate-900">
+                        {s.business_name}
+                      </h4>
+                      {s.address && <p className="text-xs text-slate-600 max-w-xs">{s.address}</p>}
+                      <p className="text-xs text-slate-600">
+                        {[s.phone, s.email].filter(Boolean).join(' • ')}
+                      </p>
                       {s.tax_id && (
-                        <p className="text-xs font-semibold text-slate-700 mt-1">
-                          GST / Tax ID: {s.tax_id}
+                        <p className="text-xs font-semibold text-slate-800 pt-0.5">
+                          GSTIN / Tax ID: {s.tax_id}
                         </p>
                       )}
-                      {s.phone && <p className="text-xs text-slate-500">{s.phone}</p>}
-                      {s.email && <p className="text-xs text-slate-500">{s.email}</p>}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
-                      TAX INVOICE / RECEIPT
+                  <div className="text-right shrink-0">
+                    <p className="text-lg font-extrabold uppercase tracking-wider text-slate-900">
+                      TAX INVOICE
                     </p>
-                    <p className="font-bold text-slate-900 mt-1">{invNo}</p>
-                    <p className="text-xs text-slate-500">
-                      Date: {new Date().toISOString().slice(0, 10)}
+                    <p className="text-xs text-slate-600 mt-1">
+                      Invoice No: <strong className="text-slate-900">{invNo}</strong>
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Date: <strong className="text-slate-900">{invDate}</strong>
+                    </p>
+                    <p className="text-xs mt-1">
+                      <span
+                        className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          balanceDue <= 0
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {balanceDue <= 0 ? 'PAID' : paidOnThisInvoice > 0 ? 'PARTIAL' : 'UNPAID'}
+                      </span>
                     </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-                    <p className="font-bold text-slate-500 uppercase">Billed To</p>
-                    <p className="font-bold text-slate-900 text-sm mt-1">
+                {/* Bill To */}
+                <div className="grid grid-cols-2 gap-6 text-xs">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Billed To
+                    </p>
+                    <p className="font-bold text-slate-900 text-sm">
                       {client?.company_name || client?.name || 'Client'}
                     </p>
-                    {client?.name && <p className="text-slate-600">{client.name}</p>}
-                    {client?.phone && <p className="text-slate-600">{client.phone}</p>}
-                    {client?.email && <p className="text-slate-600">{client.email}</p>}
+                    {client?.company_name && client?.name && (
+                      <p className="text-slate-700">Attn: {client.name}</p>
+                    )}
+                    {client?.address && <p className="text-slate-600">{client.address}</p>}
+                    {(client?.phone || client?.email) && (
+                      <p className="text-slate-600">
+                        {[client.phone, client.email].filter(Boolean).join(' • ')}
+                      </p>
+                    )}
                     {client?.tax_id && (
-                      <p className="text-slate-700 font-medium mt-1">GST: {client.tax_id}</p>
+                      <p className="text-slate-800 font-semibold mt-0.5">
+                        GSTIN: {client.tax_id}
+                      </p>
                     )}
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-                    <p className="font-bold text-slate-500 uppercase">Project &amp; Service</p>
-                    <p className="font-bold text-slate-900 text-sm mt-1">
-                      {invoiceProject.name}
+                  <div className="text-right">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Service Summary
                     </p>
-                    <p className="text-slate-600">
-                      Type: {invoiceProject.product_type || invoiceProject.billing_type}
+                    <p className="font-bold text-slate-900 text-sm">
+                      {invoiceProject.product_type || invoiceProject.name}
                     </p>
-                    <p className="text-slate-600">
-                      Status:{' '}
-                      <strong>
-                        {pnl.pendingBalance <= 0
-                          ? 'PAID IN FULL'
-                          : pnl.creditsReceived > 0
-                          ? 'PARTIALLY PAID'
-                          : 'PENDING'}
-                      </strong>
-                    </p>
+                    {selectedBill && (
+                      <p className="text-slate-600">
+                        Mode: {selectedBill.payment_mode}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+                {/* Standardized Line Items Table */}
+                <table className="w-full text-xs border border-slate-300">
                   <thead>
-                    <tr className="bg-slate-100 text-slate-600">
-                      <th className="py-2 px-3 text-left">Description</th>
-                      <th className="py-2 px-3 text-left">Date / Mode</th>
-                      <th className="py-2 px-3 text-right">Amount</th>
+                    <tr className="bg-slate-100 border-b border-slate-300 text-slate-700">
+                      <th className="py-2.5 px-3 text-left w-10">#</th>
+                      <th className="py-2.5 px-3 text-left">Description</th>
+                      <th className="py-2.5 px-3 text-right">Qty</th>
+                      <th className="py-2.5 px-3 text-right">Taxable</th>
+                      <th className="py-2.5 px-3 text-right">GST / Tax</th>
+                      <th className="py-2.5 px-3 text-right">Total</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-200">
                     <tr>
-                      <td className="py-2 px-3 font-medium">
-                        Agreed Project Budget ({invoiceProject.product_type || invoiceProject.name})
+                      <td className="py-2.5 px-3 text-slate-600">1</td>
+                      <td className="py-2.5 px-3 font-medium text-slate-900">
+                        {selectedBill
+                          ? selectedBill.title
+                          : `${invoiceProject.product_type || invoiceProject.name}`}
                       </td>
-                      <td className="py-2 px-3 text-slate-500">{invoiceProject.billing_type}</td>
-                      <td className="py-2 px-3 text-right font-semibold">
-                        {formatMoney(pnl.budget, currency)}
+                      <td className="py-2.5 px-3 text-right">1</td>
+                      <td className="py-2.5 px-3 text-right">{formatMoney(netBase, currency)}</td>
+                      <td className="py-2.5 px-3 text-right">{formatMoney(billTax, currency)}</td>
+                      <td className="py-2.5 px-3 text-right font-semibold">
+                        {formatMoney(subtotal, currency)}
                       </td>
                     </tr>
-                    {projectCredits.map((c) => (
-                      <tr key={c.id}>
-                        <td className="py-2 px-3 text-emerald-700">Payment Received: {c.title}</td>
-                        <td className="py-2 px-3 text-slate-500">
-                          {c.entry_date} • {c.payment_mode}
-                        </td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">
-                          - {formatMoney(c.amount, currency)}
-                        </td>
-                      </tr>
-                    ))}
                   </tbody>
                 </table>
 
-                <div className="flex flex-col items-end gap-1 text-xs pt-2 border-t border-slate-200">
-                  <p>
-                    Total Confirmed Received:{' '}
-                    <strong className="text-emerald-700">
-                      {formatMoney(pnl.creditsReceived, currency)}
-                    </strong>
-                  </p>
-                  {totalTax > 0 && (
-                    <p>
-                      Included GST / Tax: <strong>{formatMoney(totalTax, currency)}</strong>
-                    </p>
-                  )}
-                  <p className="text-sm font-bold text-slate-900">
-                    Balance Due: {formatMoney(pnl.pendingBalance, currency)}
-                  </p>
+                {/* Totals Block */}
+                <div className="flex justify-end">
+                  <div className="w-64 space-y-1.5 text-xs">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Subtotal (Taxable)</span>
+                      <span>{formatMoney(netBase, currency)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Total GST / Tax</span>
+                      <span>{formatMoney(billTax, currency)}</span>
+                    </div>
+                    <div className="flex justify-between font-bold text-slate-900 pt-1.5 border-t border-slate-300 text-sm">
+                      <span>Invoice Total</span>
+                      <span>{formatMoney(subtotal, currency)}</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-700 font-semibold">
+                      <span>Amount Paid</span>
+                      <span>{formatMoney(paidOnThisInvoice, currency)}</span>
+                    </div>
+                    <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-200">
+                      <span>Balance Due</span>
+                      <span>{formatMoney(balanceDue, currency)}</span>
+                    </div>
+                  </div>
                 </div>
 
-                {(s.bank_details || s.upi_id) && (
-                  <div className="rounded-lg bg-slate-50 p-3 border border-slate-200 text-xs text-slate-600">
-                    {s.bank_details && <p>Bank: {s.bank_details}</p>}
-                    {s.upi_id && <p>UPI: {s.upi_id}</p>}
+                {/* Payment & Signatory Footer */}
+                <div className="pt-4 border-t border-slate-200 flex flex-wrap items-end justify-between gap-4 text-xs text-slate-600">
+                  <div className="space-y-0.5 max-w-sm">
+                    {(s.bank_details || s.upi_id) && (
+                      <p className="font-semibold text-slate-800">Payment Details</p>
+                    )}
+                    {s.bank_details && <p>{s.bank_details}</p>}
+                    {s.upi_id && <p>UPI ID: {s.upi_id}</p>}
+                    <p className="pt-1 text-slate-500">
+                      {s.invoice_footer || 'Thank you for your business!'}
+                    </p>
                   </div>
-                )}
-
-                <div className="flex items-end justify-between pt-4 border-t border-slate-200 text-xs text-slate-500">
-                  <p>{s.invoice_footer || 'Thank you for your business!'}</p>
                   <div className="text-right">
-                    <p className="font-semibold text-slate-700">For {s.business_name}</p>
-                    <p className="mt-4 border-t border-slate-300 pt-1">Authorized Signatory</p>
+                    <p className="font-semibold text-slate-800">For {s.business_name}</p>
+                    <p className="mt-6 border-t border-slate-400 pt-1 text-[11px]">
+                      Authorized Signatory
+                    </p>
                   </div>
                 </div>
               </div>
