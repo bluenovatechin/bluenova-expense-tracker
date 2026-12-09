@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
-import { Plus, SlidersHorizontal, Tag } from 'lucide-react';
+import { useWorkspaceMutate } from '@/components/WorkspaceContext';
+import { Plus, SlidersHorizontal, Tag, Trash2 } from 'lucide-react';
+import { toast } from '@/components/ui';
 import type { CustomFieldType, EntryType, WorkspaceSnapshot } from '@/types/domain';
 
 export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const refreshWorkspace = useWorkspaceRefresh();
+  const mutateWorkspace = useWorkspaceMutate();
   const canManage = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
+  const isAdmin = snapshot.currentUser.role === 'ADMIN';
 
   const [catName, setCatName] = useState('');
   const [catType, setCatType] = useState<EntryType>('DEBIT');
@@ -36,8 +38,13 @@ export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot 
         const err = await res.json();
         throw new Error(err.error || 'Failed to add category');
       }
+      const created = await res.json();
       setCatName('');
-      await refreshWorkspace();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        categories: [...prev.categories, created],
+      }));
+      toast.success('Category added');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -75,16 +82,51 @@ export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot 
         const err = await res.json();
         throw new Error(err.error || 'Failed to add custom field');
       }
+      const created = await res.json();
       setLabel('');
       setOptionsText('');
       setPlaceholder('');
       setIsRequired(false);
-      await refreshWorkspace();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        customFields: [...prev.customFields, created],
+      }));
+      toast.success('Custom field added');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {
       setSavingField(false);
     }
+  }
+
+  async function handleDeleteCategory(id: string) {
+    const res = await fetch(`/api/categories?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      toast.error('Could not delete category');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      categories: prev.categories.filter((c) => c.id !== id),
+    }));
+    toast.success('Category deleted');
+  }
+
+  async function handleDeleteField(id: string) {
+    const res = await fetch(`/api/custom-fields?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      toast.error('Could not delete custom field');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      customFields: prev.customFields.filter((f) => f.id !== id),
+    }));
+    toast.success('Custom field deleted');
   }
 
   return (
@@ -157,6 +199,16 @@ export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot 
                 />
                 {cat.name}
                 <span className="text-[10px] opacity-70">({cat.type})</span>
+                {isAdmin && !cat.is_system && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCategory(cat.id)}
+                    className="ml-0.5 text-slate-400 hover:text-rose-600"
+                    title="Delete category"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
               </span>
             ))}
           </div>
@@ -308,6 +360,16 @@ export function CustomFieldsManager({ snapshot }: { snapshot: WorkspaceSnapshot 
                     <span className="rounded bg-amber-50 text-amber-700 px-2 py-0.5">
                       Required
                     </span>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteField(field.id)}
+                      className="p-1 text-slate-400 hover:text-rose-600"
+                      title="Delete custom field"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   )}
                 </div>
               </div>

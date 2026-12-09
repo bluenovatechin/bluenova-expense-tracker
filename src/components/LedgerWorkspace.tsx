@@ -124,7 +124,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     let pendingApprovals = 0;
     for (const e of snapshot.ledgerEntries) {
       if (e.approval_status === 'REJECTED') continue;
-      if (e.type === 'CREDIT') credits += Number(e.amount);
+      if (e.type === 'CREDIT' && e.payment_status === 'PAID') credits += Number(e.amount);
       if (e.type === 'DEBIT') debits += Number(e.amount);
       if (e.approval_status === 'SUBMITTED') pendingApprovals += 1;
     }
@@ -487,7 +487,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
 
         <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Pending Claims</span>
+            <span>Pending Staff Approvals</span>
             <Clock className="h-4 w-4 text-amber-500" />
           </div>
           <p className="mt-2 text-2xl font-bold text-amber-600">

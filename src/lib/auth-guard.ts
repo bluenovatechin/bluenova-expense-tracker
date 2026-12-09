@@ -85,12 +85,21 @@ export async function requireApiAuth(
     return { ok: true, currentUser: snapshot.currentUser, snapshot };
   }
 
-  // Fast single-row profile lookup instead of fetching all 15 tables!
-  const { data: profile } = await supabase
+  // Fast single-row profile lookup by auth id, with email fallback for pre-created directory members
+  let { data: profile } = await supabase
     .from('profiles')
     .select('*')
     .eq('id', userId)
     .maybeSingle();
+
+  if (!profile && userEmail) {
+    const { data: byEmail } = await supabase
+      .from('profiles')
+      .select('*')
+      .ilike('email', userEmail)
+      .maybeSingle();
+    profile = byEmail;
+  }
 
   const currentUser: Profile = profile || {
     id: userId,

@@ -11,6 +11,7 @@ import {
   Copy,
   FileText,
   MessageSquarePlus,
+  Pencil,
   Plus,
   Printer,
   Send,
@@ -21,7 +22,7 @@ import {
 import { computeProjectPnL } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
 import { toast } from '@/components/ui';
-import type { BillingType, Project, WorkspaceSnapshot } from '@/types/domain';
+import type { BillingType, Client, Project, ProjectStatus, WorkspaceSnapshot } from '@/types/domain';
 
 const PRODUCT_TYPES = [
   'Digital Marketing',
@@ -36,8 +37,10 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const mutateWorkspace = useWorkspaceMutate();
   const currency = snapshot.storeProfile.currency || 'INR';
   const canManage = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
+  const isAdmin = snapshot.currentUser.role === 'ADMIN';
 
-  // Add Client Form
+  // Add / Edit Client Form
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [clientName, setClientName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
@@ -45,12 +48,14 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const [storePlatform, setStorePlatform] = useState('');
   const [savingClient, setSavingClient] = useState(false);
 
-  // Add Project Form
+  // Add / Edit Project Form
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projClientId, setProjClientId] = useState(snapshot.clients[0]?.id || '');
   const [projName, setProjName] = useState('');
   const [productType, setProductType] = useState<string>('Digital Marketing');
   const [customProductType, setCustomProductType] = useState('');
   const [billingType, setBillingType] = useState<BillingType>('ONE_TIME');
+  const [projStatus, setProjStatus] = useState<ProjectStatus>('ACTIVE');
   const [budget, setBudget] = useState('');
   const [projDesc, setProjDesc] = useState('');
   const [savingProj, setSavingProj] = useState(false);
@@ -82,11 +87,77 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     }
   }, [projClientId, snapshot.clients]);
 
+  function startEditClient(c: Client) {
+    setEditingClientId(c.id);
+    setClientName(c.name);
+    setCompanyName(c.company_name || '');
+    setClientEmail(c.email || '');
+    setClientPhone(c.phone || '');
+    setStorePlatform(c.store_platform || '');
+  }
+
+  function startEditProject(p: Project) {
+    setEditingProjectId(p.id);
+    setProjClientId(p.client_id);
+    setProjName(p.name);
+    const pt = p.product_type || 'Digital Marketing';
+    if ((PRODUCT_TYPES as readonly string[]).includes(pt) && pt !== 'Another') {
+      setProductType(pt);
+      setCustomProductType('');
+    } else {
+      setProductType('Another');
+      setCustomProductType(pt);
+    }
+    setBillingType(p.billing_type);
+    setProjStatus(p.status);
+    setBudget(String(p.budget || ''));
+    setProjDesc(p.description || '');
+  }
+
   async function handleAddClient(e: React.FormEvent) {
     e.preventDefault();
     setSavingClient(true);
     setErrorMsg('');
     try {
+      if (editingClientId) {
+        const res = await fetch('/api/clients', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: editingClientId,
+            name: clientName,
+            company_name: companyName,
+            email: clientEmail,
+            phone: clientPhone,
+            store_platform: storePlatform,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error || 'Failed to update client');
+        mutateWorkspace((prev) => ({
+          ...prev,
+          clients: prev.clients.map((c) =>
+            c.id === editingClientId
+              ? {
+                  ...c,
+                  name: clientName.trim(),
+                  company_name: companyName.trim(),
+                  email: clientEmail.trim(),
+                  phone: clientPhone.trim(),
+                  store_platform: storePlatform.trim(),
+                }
+              : c
+          ),
+        }));
+        setEditingClientId(null);
+        setClientName('');
+        setCompanyName('');
+        setClientEmail('');
+        setClientPhone('');
+        setStorePlatform('');
+        toast.success('Client updated');
+        return;
+      }
+
       const res = await fetch('/api/clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -120,6 +191,33 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     }
   }
 
+  async function handleDeleteClient(id: string) {
+    const res = await fetch(`/api/clients?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      toast.error((await res.json()).error || 'Could not delete client');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      clients: prev.clients.filter((c) => c.id !== id),
+      projects: prev.projects.filter((p) => p.client_id !== id),
+    }));
+    toast.success('Client deleted');
+  }
+
+  async function handleDeleteProject(id: string) {
+    const res = await fetch(`/api/projects?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      toast.error((await res.json()).error || 'Could not delete project');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== id),
+    }));
+    toast.success('Project deleted');
+  }
+
   async function handleAddProject(e: React.FormEvent) {
     e.preventDefault();
     setSavingProj(true);
@@ -129,6 +227,47 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
         productType === 'Another'
           ? customProductType.trim() || 'Custom Service'
           : productType;
+
+      if (editingProjectId) {
+        const res = await fetch('/api/projects', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: editingProjectId,
+            name: projName,
+            product_type: resolvedProductType,
+            billing_type: billingType,
+            status: projStatus,
+            budget: Number(budget) || 0,
+            description: projDesc,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error || 'Failed to update project');
+        mutateWorkspace((prev) => ({
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === editingProjectId
+              ? {
+                  ...p,
+                  name: projName.trim(),
+                  product_type: resolvedProductType,
+                  billing_type: billingType,
+                  status: projStatus,
+                  budget: Number(budget) || 0,
+                  description: projDesc.trim(),
+                }
+              : p
+          ),
+        }));
+        setEditingProjectId(null);
+        setProjName('');
+        setCustomProductType('');
+        setBudget('');
+        setProjDesc('');
+        toast.success('Project updated');
+        return;
+      }
+
       const res = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -464,6 +603,26 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                     <FileText className="h-3.5 w-3.5" />
                     Invoice
                   </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => startEditProject(project)}
+                      className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                      title="Edit project"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteProject(project.id)}
+                      className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                      title="Delete project"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -504,12 +663,13 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 <th className="py-2.5 px-4">Contact</th>
                 <th className="py-2.5 px-4">Platform</th>
                 <th className="py-2.5 px-4 text-right">Projects</th>
+                {canManage && <th className="py-2.5 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {snapshot.clients.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-6 text-center text-xs text-slate-500">
+                  <td colSpan={canManage ? 5 : 4} className="py-6 text-center text-xs text-slate-500">
                     No clients added yet. Use the Add Client form below.
                   </td>
                 </tr>
@@ -536,6 +696,28 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                       <td className="py-2.5 px-4 text-right text-xs font-semibold text-slate-800">
                         {projCount}
                       </td>
+                      {canManage && (
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => startEditClient(c)}
+                            className="p-1 text-slate-400 hover:text-slate-700"
+                            title="Edit client"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteClient(c.id)}
+                              className="p-1 text-slate-400 hover:text-rose-600 ml-1"
+                              title="Delete client"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -552,9 +734,28 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             onSubmit={handleAddClient}
             className="rounded-xl bg-white border border-slate-200 p-5 space-y-3"
           >
-            <h3 className="font-semibold text-slate-900 flex items-center gap-2">
-              <Plus className="h-4 w-4" /> Add Client
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-slate-900 flex items-center gap-2">
+                <Plus className="h-4 w-4" />
+                {editingClientId ? 'Edit Client' : 'Add Client'}
+              </h3>
+              {editingClientId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingClientId(null);
+                    setClientName('');
+                    setCompanyName('');
+                    setClientEmail('');
+                    setClientPhone('');
+                    setStorePlatform('');
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-800"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 type="text"
@@ -606,9 +807,27 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             onSubmit={handleAddProject}
             className="rounded-xl bg-white border border-slate-200 p-5 space-y-3"
           >
-            <h3 className="font-semibold text-slate-900 flex items-center gap-2">
-              <Briefcase className="h-4 w-4" /> Add Project
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-slate-900 flex items-center gap-2">
+                <Briefcase className="h-4 w-4" />
+                {editingProjectId ? 'Edit Project' : 'Add Project'}
+              </h3>
+              {editingProjectId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProjectId(null);
+                    setProjName('');
+                    setCustomProductType('');
+                    setBudget('');
+                    setProjDesc('');
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-800"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select
                 required
@@ -683,7 +902,11 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
               disabled={savingProj}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
-              {savingProj ? 'Creating...' : 'Create Project'}
+              {savingProj
+                ? 'Saving...'
+                : editingProjectId
+                ? 'Save Project Changes'
+                : 'Create Project'}
             </button>
           </form>
         </div>

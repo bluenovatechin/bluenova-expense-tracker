@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react';
 import { useWorkspaceMutate, useWorkspaceRefresh } from '@/components/WorkspaceContext';
-import { Plus, Users, UserPlus, Wallet } from 'lucide-react';
+import { Eye, EyeOff, Pencil, Plus, Trash2, Users, UserPlus, Wallet } from 'lucide-react';
 import { computePettyCashBalances } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
 import { toast } from '@/components/ui';
-import type { PayType, UserRole, WorkspaceSnapshot } from '@/types/domain';
+import type { PayType, Profile, Team, UserRole, WorkspaceSnapshot } from '@/types/domain';
 
 export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const refreshWorkspace = useWorkspaceRefresh();
@@ -15,13 +15,17 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const canManageTeams = ['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role);
   const isAdmin = snapshot.currentUser.role === 'ADMIN';
 
+  const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [teamName, setTeamName] = useState('');
   const [teamDesc, setTeamDesc] = useState('');
   const [teamColor, setTeamColor] = useState('#3B82F6');
   const [savingTeam, setSavingTeam] = useState(false);
 
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [memberPassword, setMemberPassword] = useState('');
+  const [showMemberPass, setShowMemberPass] = useState(false);
   const [role, setRole] = useState<UserRole>('STAFF');
   const [teamId, setTeamId] = useState('');
   const [designation, setDesignation] = useState('');
@@ -45,11 +49,58 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     [snapshot.profiles, snapshot.pettyCashAdvances, snapshot.ledgerEntries]
   );
 
+  function startEditTeam(t: Team) {
+    setEditingTeamId(t.id);
+    setTeamName(t.name);
+    setTeamDesc(t.description || '');
+    setTeamColor(t.color || '#3B82F6');
+  }
+
+  function startEditMember(m: Profile) {
+    setEditingMemberId(m.id);
+    setFullName(m.full_name);
+    setEmail(m.email);
+    setMemberPassword('');
+    setRole(m.role);
+    setTeamId(m.team_id || '');
+    setDesignation(m.designation || '');
+    setPayType(m.pay_type);
+    setBaseRate(String(m.base_rate || ''));
+    setSalaryDate(m.salary_date || '');
+  }
+
   async function handleAddTeam(e: React.FormEvent) {
     e.preventDefault();
     setSavingTeam(true);
     setMsg('');
     try {
+      if (editingTeamId) {
+        const res = await fetch('/api/teams', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: editingTeamId,
+            name: teamName,
+            description: teamDesc,
+            color: teamColor,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error || 'Failed to update team');
+        mutateWorkspace((prev) => ({
+          ...prev,
+          teams: prev.teams.map((t) =>
+            t.id === editingTeamId
+              ? { ...t, name: teamName.trim(), description: teamDesc.trim(), color: teamColor }
+              : t
+          ),
+        }));
+        setEditingTeamId(null);
+        setTeamName('');
+        setTeamDesc('');
+        toast.success('Team updated');
+        return;
+      }
+
       const res = await fetch('/api/teams', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -80,11 +131,71 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     }
   }
 
+  async function handleDeleteTeam(id: string) {
+    const res = await fetch(`/api/teams?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      toast.error((await res.json()).error || 'Could not delete team');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      teams: prev.teams.filter((t) => t.id !== id),
+    }));
+    toast.success('Team deleted');
+  }
+
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
     setSavingMember(true);
     setMsg('');
     try {
+      if (editingMemberId) {
+        const res = await fetch('/api/members', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: editingMemberId,
+            email,
+            full_name: fullName,
+            role,
+            team_id: teamId || null,
+            designation,
+            pay_type: payType,
+            base_rate: Number(baseRate) || 0,
+            salary_date: salaryDate || undefined,
+            password: memberPassword || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to update member');
+        mutateWorkspace((prev) => ({
+          ...prev,
+          profiles: prev.profiles.map((p) =>
+            p.id === editingMemberId
+              ? {
+                  ...p,
+                  full_name: fullName.trim(),
+                  role,
+                  team_id: teamId || null,
+                  designation: designation.trim(),
+                  pay_type: payType,
+                  base_rate: Number(baseRate) || 0,
+                  salary_date: salaryDate || undefined,
+                }
+              : p
+          ),
+        }));
+        setEditingMemberId(null);
+        setFullName('');
+        setEmail('');
+        setMemberPassword('');
+        setDesignation('');
+        setBaseRate('');
+        setSalaryDate('');
+        toast.success(data.authNote || 'Team member updated');
+        return;
+      }
+
       const res = await fetch('/api/members', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -97,15 +208,16 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           pay_type: payType,
           base_rate: Number(baseRate) || 0,
           salary_date: salaryDate || undefined,
+          password: memberPassword || undefined,
         }),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || 'Failed to add member');
-      }
       const created = await res.json();
+      if (!res.ok) {
+        throw new Error(created.error || 'Failed to add member');
+      }
       setFullName('');
       setEmail('');
+      setMemberPassword('');
       setDesignation('');
       setBaseRate('');
       setSalaryDate('');
@@ -113,7 +225,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         ...prev,
         profiles: [...prev.profiles, created],
       }));
-      toast.success('Team member added');
+      toast.success(created.authNote || 'Team member added');
     } catch (err) {
       const m = err instanceof Error ? err.message : 'Error';
       setMsg(m);
@@ -121,6 +233,20 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     } finally {
       setSavingMember(false);
     }
+  }
+
+  async function handleDeleteMember(id: string) {
+    const res = await fetch(`/api/members?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) {
+      toast.error(data.error || 'Could not remove member');
+      return;
+    }
+    mutateWorkspace((prev) => ({
+      ...prev,
+      profiles: prev.profiles.filter((p) => p.id !== id),
+    }));
+    toast.success('Member removed');
   }
 
   async function handleGiveAdvance(e: React.FormEvent) {
@@ -196,9 +322,31 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
               )}
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
                 <span className="text-slate-500">Logged Spend</span>
-                <span className="font-semibold text-slate-800">
-                  {formatMoney(teamSpend, currency)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-800">
+                    {formatMoney(teamSpend, currency)}
+                  </span>
+                  {canManageTeams && (
+                    <button
+                      type="button"
+                      onClick={() => startEditTeam(team)}
+                      className="p-1 text-slate-400 hover:text-slate-700"
+                      title="Edit team"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteTeam(team.id)}
+                      className="p-1 text-slate-400 hover:text-rose-600"
+                      title="Delete team"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -212,9 +360,26 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             onSubmit={handleAddTeam}
             className="rounded-xl bg-white border border-slate-200 p-5 space-y-4"
           >
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-slate-700" />
-              <h3 className="font-semibold text-slate-900">Add New Team</h3>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-slate-700" />
+                <h3 className="font-semibold text-slate-900">
+                  {editingTeamId ? 'Edit Team' : 'Add New Team'}
+                </h3>
+              </div>
+              {editingTeamId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingTeamId(null);
+                    setTeamName('');
+                    setTeamDesc('');
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-800"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
             <div className="space-y-3">
               <div>
@@ -270,9 +435,30 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             onSubmit={handleAddMember}
             className="rounded-xl bg-white border border-slate-200 p-5 space-y-4"
           >
-            <div className="flex items-center gap-2">
-              <UserPlus className="h-4 w-4 text-slate-700" />
-              <h3 className="font-semibold text-slate-900">Add Team Member</h3>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserPlus className="h-4 w-4 text-slate-700" />
+                <h3 className="font-semibold text-slate-900">
+                  {editingMemberId ? 'Edit Team Member' : 'Add Team Member'}
+                </h3>
+              </div>
+              {editingMemberId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMemberId(null);
+                    setFullName('');
+                    setEmail('');
+                    setMemberPassword('');
+                    setDesignation('');
+                    setBaseRate('');
+                    setSalaryDate('');
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-800"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -383,6 +569,29 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Login Password (Optional, min 6 chars)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showMemberPass ? 'text' : 'password'}
+                    minLength={6}
+                    value={memberPassword}
+                    onChange={(e) => setMemberPassword(e.target.value)}
+                    placeholder="Set password so member can sign in at /login"
+                    className="w-full rounded-lg border border-slate-300 px-3 pr-9 py-2 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowMemberPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    aria-label={showMemberPass ? 'Hide password' : 'Show password'}
+                  >
+                    {showMemberPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
             </div>
             <button
               type="submit"
@@ -390,7 +599,11 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
-              {savingMember ? 'Adding...' : 'Add Member'}
+              {savingMember
+                ? 'Saving...'
+                : editingMemberId
+                ? 'Save Member Changes'
+                : 'Add Member'}
             </button>
           </form>
         )}
@@ -409,6 +622,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                 <th className="py-3 px-4">Team</th>
                 <th className="py-3 px-4">Role</th>
                 <th className="py-3 px-4 text-right">Pay Rate</th>
+                {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -437,6 +651,28 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                         / {m.pay_type.toLowerCase()}
                       </span>
                     </td>
+                    {isAdmin && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => startEditMember(m)}
+                          className="p-1 text-slate-400 hover:text-slate-700"
+                          title="Edit member"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        {m.id !== snapshot.currentUser.id && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMember(m.id)}
+                            className="p-1 text-slate-400 hover:text-rose-600 ml-1"
+                            title="Remove member"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

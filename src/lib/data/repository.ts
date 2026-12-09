@@ -1,3 +1,4 @@
+import { createClient as createSupabaseAdminClient } from '@supabase/supabase-js';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import {
@@ -89,7 +90,11 @@ export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
     supabase.from('recurring_rules').select('*').order('next_run_date', { ascending: true }),
   ]);
 
-  let currentProfile = (profiles || []).find((p) => p.id === user?.id);
+  let currentProfile = (profiles || []).find(
+    (p) =>
+      p.id === user?.id ||
+      (user?.email && p.email?.toLowerCase() === user.email.toLowerCase())
+  );
 
   if (!currentProfile && user) {
     const assignedRole: UserRole = (profiles || []).length === 0 ? 'ADMIN' : 'STAFF';
@@ -252,6 +257,7 @@ export async function createTeam(input: {
 }
 
 export async function createTeamMember(input: {
+  id?: string;
   full_name: string;
   email: string;
   role: UserRole;
@@ -264,7 +270,7 @@ export async function createTeamMember(input: {
   if (!isSupabaseConfigured()) {
     const ws = await readLocalWorkspace();
     const member: Profile = {
-      id: newId('user'),
+      id: input.id || newId('user'),
       full_name: input.full_name,
       email: input.email,
       role: input.role,
@@ -287,8 +293,8 @@ export async function createTeamMember(input: {
     .from('profiles')
     .upsert(
       {
-        id: crypto.randomUUID(),
         ...input,
+        id: input.id || crypto.randomUUID(),
       },
       { onConflict: 'email' }
     )
@@ -920,4 +926,201 @@ export async function runDueRecurringRules(actorId?: string | null): Promise<num
   }
 
   return count;
+}
+
+export async function provisionSupabaseAuthUser(input: {
+  email: string;
+  password: string;
+  full_name: string;
+}): Promise<{ provisioned: boolean; userId?: string; note?: string }> {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (!isSupabaseConfigured() || !serviceKey || !url) {
+    return {
+      provisioned: false,
+      note: 'Member saved to directory. Add SUPABASE_SERVICE_ROLE_KEY to set passwords directly, or have them sign up at /login.',
+    };
+  }
+
+  const admin = createSupabaseAdminClient(url, serviceKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  const { data: listData } = await admin.auth.admin.listUsers();
+  const existing = listData?.users?.find(
+    (u) => u.email?.toLowerCase() === input.email.toLowerCase()
+  );
+
+  if (existing) {
+    const { error } = await admin.auth.admin.updateUserById(existing.id, {
+      password: input.password,
+      user_metadata: { full_name: input.full_name },
+      email_confirm: true,
+    });
+    if (error) throw new Error(error.message);
+    return { provisioned: true, userId: existing.id };
+  }
+
+  const { data, error } = await admin.auth.admin.createUser({
+    email: input.email,
+    password: input.password,
+    email_confirm: true,
+    user_metadata: { full_name: input.full_name },
+  });
+  if (error) throw new Error(error.message);
+  return { provisioned: true, userId: data.user?.id };
+}
+
+export async function updateTeam(
+  id: string,
+  patch: Partial<Team>
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const target = ws.teams.find((t) => t.id === id);
+    if (target) Object.assign(target, patch);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('teams').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteTeam(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.teams = ws.teams.filter((t) => t.id !== id);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('teams').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function updateTeamMember(
+  id: string,
+  patch: Partial<Profile>
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const target = ws.profiles.find((p) => p.id === id);
+    if (target) Object.assign(target, patch);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('profiles').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteTeamMember(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.profiles = ws.profiles.filter((p) => p.id !== id);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('profiles').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function updateClient(
+  id: string,
+  patch: Partial<Client>
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const target = ws.clients.find((c) => c.id === id);
+    if (target) Object.assign(target, patch);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('clients').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteClient(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.clients = ws.clients.filter((c) => c.id !== id);
+    ws.projects = ws.projects.filter((p) => p.client_id !== id);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('clients').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function updateProject(
+  id: string,
+  patch: Partial<Project>
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    const target = ws.projects.find((p) => p.id === id);
+    if (target) Object.assign(target, patch);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('projects').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.projects = ws.projects.filter((p) => p.id !== id);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase.from('projects').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteCategory(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.categories = ws.categories.filter((c) => c.id !== id || c.is_system);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase
+    .from('categories')
+    .delete()
+    .eq('id', id)
+    .eq('is_system', false);
+  if (error) throw error;
+}
+
+export async function deleteCustomField(id: string): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    const ws = await readLocalWorkspace();
+    ws.customFields = ws.customFields.filter((f) => f.id !== id);
+    await writeLocalWorkspace(ws);
+    return;
+  }
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) throw new Error('Supabase client unavailable');
+  const { error } = await supabase
+    .from('custom_field_definitions')
+    .delete()
+    .eq('id', id);
+  if (error) throw error;
 }

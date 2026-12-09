@@ -1,15 +1,18 @@
 import { NextResponse } from 'next/server';
-import { createCustomField, getWorkspaceSnapshot } from '@/lib/data/repository';
+import { requireApiAuth } from '@/lib/auth-guard';
+import { createCustomField, deleteCustomField } from '@/lib/data/repository';
 
 export async function POST(request: Request) {
   try {
-    const snapshot = await getWorkspaceSnapshot();
-    if (!['ADMIN', 'MANAGER'].includes(snapshot.currentUser.role)) {
-      return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 });
-    }
+    const auth = await requireApiAuth(['ADMIN', 'MANAGER']);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     if (!body?.label?.trim() || !body?.field_type) {
-      return NextResponse.json({ error: 'Field label and data type are required.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Field label and data type are required.' },
+        { status: 400 }
+      );
     }
     const field = await createCustomField({
       entity_scope: body.entity_scope || 'LEDGER_ENTRY',
@@ -23,6 +26,24 @@ export async function POST(request: Request) {
     return NextResponse.json(field, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create custom field';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const auth = await requireApiAuth(['ADMIN']);
+    if (!auth.ok) return auth.response;
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ error: 'Custom field id is required.' }, { status: 400 });
+    }
+    await deleteCustomField(id);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to delete custom field';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

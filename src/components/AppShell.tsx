@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { NAV_LABELS, QUICK_HELP_TIPS, SHORT_LABELS, type AppLang } from '@/lib/i18n';
-import { useWorkspace, useWorkspaceRefresh } from '@/components/WorkspaceContext';
+import { useWorkspace, useWorkspacePreviewRole, useWorkspaceRefresh } from '@/components/WorkspaceContext';
 import { ToastHost } from '@/components/ui';
 import type { Profile, StoreProfile, UserRole } from '@/types/domain';
 
@@ -129,6 +129,7 @@ export function AppShell({
   const router = useRouter();
   const workspace = useWorkspace();
   const refreshWorkspace = useWorkspaceRefresh();
+  const { actualRole, previewRole, setPreviewRole } = useWorkspacePreviewRole();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -454,6 +455,26 @@ export function AppShell({
                     {currentUser.role} • {currentUser.full_name}
                   </span>
                 </div>
+                {actualRole === 'ADMIN' && (
+                  <select
+                    aria-label="Preview role in this tab"
+                    value={previewRole || 'ADMIN'}
+                    onChange={(e) => {
+                      const val = e.target.value as UserRole;
+                      setPreviewRole(val === 'ADMIN' ? null : val);
+                    }}
+                    className="w-full rounded-lg px-2 py-1 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle)',
+                      color: 'var(--text-heading)',
+                    }}
+                  >
+                    <option value="ADMIN">Tab View: ADMIN</option>
+                    <option value="MANAGER">Tab View: MANAGER</option>
+                    <option value="STAFF">Tab View: STAFF</option>
+                  </select>
+                )}
                 <button
                   type="button"
                   onClick={handleSignOut}
