@@ -19,6 +19,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { computePettyCashBalances } from '@/lib/analytics';
 import { formatFileSize, formatMoney } from '@/lib/format';
 import { toast, undoable } from '@/components/ui';
 import type {
@@ -41,6 +42,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | EntryType>('ALL');
   const [teamFilter, setTeamFilter] = useState<string>('ALL');
+  const [personFilter, setPersonFilter] = useState<string>('ALL');
   const [approvalFilter, setApprovalFilter] = useState<string>('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -96,22 +98,63 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     [snapshot.projects, clientId]
   );
 
+  const pettyCashBalances = useMemo(
+    () =>
+      computePettyCashBalances(
+        snapshot.profiles,
+        snapshot.pettyCashAdvances,
+        snapshot.ledgerEntries
+      ),
+    [snapshot.profiles, snapshot.pettyCashAdvances, snapshot.ledgerEntries]
+  );
+
+  const selectedPersonWallet = useMemo(
+    () => pettyCashBalances.find((b) => b.personId === (personId || snapshot.currentUser.id)),
+    [pettyCashBalances, personId, snapshot.currentUser.id]
+  );
+
   const filteredEntries = useMemo(() => {
     return snapshot.ledgerEntries.filter((entry) => {
       if (pendingArchiveIds.includes(entry.id)) return false;
       if (typeFilter !== 'ALL' && entry.type !== typeFilter) return false;
       if (teamFilter !== 'ALL' && entry.team_id !== teamFilter) return false;
+      if (
+        personFilter !== 'ALL' &&
+        entry.person_id !== personFilter &&
+        entry.created_by !== personFilter
+      ) {
+        return false;
+      }
       if (approvalFilter !== 'ALL' && entry.approval_status !== approvalFilter) return false;
       if (dateFrom && entry.entry_date < dateFrom) return false;
       if (dateTo && entry.entry_date > dateTo) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${entry.title} ${entry.description || ''}`.toLowerCase();
+        const personName = snapshot.profiles.find((p) => p.id === entry.person_id)?.full_name || '';
+        const creatorName = snapshot.profiles.find((p) => p.id === entry.created_by)?.full_name || '';
+        const teamName = snapshot.teams.find((t) => t.id === entry.team_id)?.name || '';
+        const clientObj = snapshot.clients.find((c) => c.id === entry.client_id);
+        const projName = snapshot.projects.find((p) => p.id === entry.project_id)?.name || '';
+        const hay = `${entry.title} ${entry.description || ''} ${personName} ${creatorName} ${teamName} ${clientObj?.company_name || ''} ${clientObj?.name || ''} ${projName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [snapshot.ledgerEntries, typeFilter, teamFilter, approvalFilter, dateFrom, dateTo, search]);
+  }, [
+    snapshot.ledgerEntries,
+    snapshot.profiles,
+    snapshot.teams,
+    snapshot.clients,
+    snapshot.projects,
+    pendingArchiveIds,
+    typeFilter,
+    teamFilter,
+    personFilter,
+    approvalFilter,
+    dateFrom,
+    dateTo,
+    search,
+  ]);
 
   const paginatedEntries = useMemo(
     () => filteredEntries.slice(0, visibleLimit),
@@ -504,7 +547,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search entries (petrol, shoot, client name...)"
+            placeholder="Search by title, person, store, project..."
             className="w-full rounded-lg border border-slate-300 pl-9 pr-8 py-2 text-sm"
           />
           {search && (
@@ -540,6 +583,19 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
             {snapshot.teams.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={personFilter}
+            onChange={(e) => setPersonFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+          >
+            <option value="ALL">All People</option>
+            {snapshot.profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.full_name}
               </option>
             ))}
           </select>
@@ -597,6 +653,8 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                 paginatedEntries.map((entry: LedgerEntry) => {
                   const category = snapshot.categories.find((c) => c.id === entry.category_id);
                   const team = snapshot.teams.find((t) => t.id === entry.team_id);
+                  const person = snapshot.profiles.find((p) => p.id === entry.person_id);
+                  const creator = snapshot.profiles.find((p) => p.id === entry.created_by);
                   const project = snapshot.projects.find((p) => p.id === entry.project_id);
                   const client = snapshot.clients.find((c) => c.id === entry.client_id);
                   const attachments = snapshot.attachments.filter(
@@ -627,6 +685,11 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                             <p className="font-semibold text-slate-900">{entry.title}</p>
                             <p className="text-xs text-slate-500">
                               {entry.entry_date} • {entry.payment_mode} ({entry.account_name})
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {person ? `Person: ${person.full_name}` : ''}
+                              {person && creator ? ' • ' : ''}
+                              {creator ? `Entered by: ${creator.full_name}` : ''}
                             </p>
                             {entry.description && (
                               <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
@@ -927,15 +990,23 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Account / Wallet
+                    Paid From / Received Into (Wallet)
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
-                    placeholder="Company Bank / Petty Cash"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="Company Bank">Company Bank</option>
+                    <option value="Petty Cash Wallet">Employee Petty Cash Wallet</option>
+                    <option value="Cash Counter">Cash Counter</option>
+                  </select>
+                  {accountName.toLowerCase().includes('petty') && selectedPersonWallet && (
+                    <p className="mt-1 text-[11px] font-medium text-blue-700">
+                      Wallet balance ({selectedPersonWallet.fullName}):{' '}
+                      {formatMoney(selectedPersonWallet.remainingBalance, currency)}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -999,17 +1070,33 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                 </div>
               </div>
 
-              {/* Project vs Overhead */}
+              {/* Applies To: Client Project vs Entire Office */}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-                <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                  <input
-                    type="checkbox"
-                    checked={isOverhead}
-                    onChange={(e) => setIsOverhead(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300"
-                  />
-                  Mark as General Office Overhead (not tied to a client project)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Applies To
+                  </span>
+                  <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setIsOverhead(false)}
+                      className={`px-3 py-1 rounded-md transition-colors ${
+                        !isOverhead ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Client Project / Person
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsOverhead(true)}
+                      className={`px-3 py-1 rounded-md transition-colors ${
+                        isOverhead ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Entire Office (Overhead)
+                    </button>
+                  </div>
+                </div>
 
                 {!isOverhead && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1145,6 +1232,12 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                 </label>
               </div>
 
+              {!canApprove && !editingEntry && (
+                <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-xs font-medium text-blue-800">
+                  As Staff, this entry will be sent to your Manager/Admin as an approval request.
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
@@ -1158,7 +1251,13 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                   disabled={submitting}
                   className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : 'Save Entry'}
+                  {submitting
+                    ? 'Saving...'
+                    : editingEntry
+                    ? 'Save Changes'
+                    : canApprove
+                    ? 'Save Entry'
+                    : 'Submit for Approval'}
                 </button>
               </div>
             </form>

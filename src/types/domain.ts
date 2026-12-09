@@ -22,6 +22,7 @@ export interface StoreProfile {
   bank_details?: string;
   upi_id?: string;
   invoice_footer?: string;
+  logo_url?: string;
   updated_at: string;
 }
 

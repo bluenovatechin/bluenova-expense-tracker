@@ -60,6 +60,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const [projDesc, setProjDesc] = useState('');
   const [savingProj, setSavingProj] = useState(false);
   const [invoiceProject, setInvoiceProject] = useState<Project | null>(null);
+  const [invoicePaperSize, setInvoicePaperSize] = useState<'A4' | 'Letter' | 'A5'>('A4');
 
   // Active Project Drawer (Allocations, Notes, Payment Request, Reminder)
   const [activeProject, setActiveProject] = useState<Project | null>(null);
@@ -1398,12 +1399,23 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             role="dialog"
             aria-modal="true"
           >
-            <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8">
-              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 print:hidden">
+            <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8 print:shadow-none print:border-none print:my-0 print:max-w-none">
+              <style>{`@media print { @page { size: ${invoicePaperSize}; margin: 12mm; } }`}</style>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-b border-slate-200 print:hidden">
                 <h3 className="text-base font-bold text-slate-900">
                   Client Tax / Payment Invoice
                 </h3>
                 <div className="flex items-center gap-2">
+                  <select
+                    value={invoicePaperSize}
+                    onChange={(e) => setInvoicePaperSize(e.target.value as 'A4' | 'Letter' | 'A5')}
+                    aria-label="Invoice paper size"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-medium"
+                  >
+                    <option value="A4">A4 (210 × 297 mm)</option>
+                    <option value="Letter">Letter (8.5 × 11 in)</option>
+                    <option value="A5">A5 (148 × 210 mm)</option>
+                  </select>
                   <button
                     type="button"
                     onClick={() => window.print()}
@@ -1423,15 +1435,23 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
 
               <div className="p-6 space-y-5 text-sm">
                 <div className="flex flex-wrap justify-between gap-4 border-b border-slate-200 pb-4">
-                  <div>
-                    <h4 className="text-lg font-bold text-slate-900">{s.business_name}</h4>
-                    {s.address && <p className="text-xs text-slate-500">{s.address}</p>}
-                    {s.tax_id && (
-                      <p className="text-xs font-semibold text-slate-700 mt-1">
-                        GST / Tax ID: {s.tax_id}
-                      </p>
-                    )}
-                    {s.phone && <p className="text-xs text-slate-500">{s.phone}</p>}
+                  <div className="flex items-start gap-3">
+                    <img
+                      src={s.logo_url || '/logo.png'}
+                      alt={s.business_name}
+                      className="h-12 w-12 rounded-xl object-contain border border-slate-200 bg-slate-50 p-1 shrink-0"
+                    />
+                    <div>
+                      <h4 className="text-lg font-bold text-slate-900">{s.business_name}</h4>
+                      {s.address && <p className="text-xs text-slate-500">{s.address}</p>}
+                      {s.tax_id && (
+                        <p className="text-xs font-semibold text-slate-700 mt-1">
+                          GST / Tax ID: {s.tax_id}
+                        </p>
+                      )}
+                      {s.phone && <p className="text-xs text-slate-500">{s.phone}</p>}
+                      {s.email && <p className="text-xs text-slate-500">{s.email}</p>}
+                    </div>
                   </div>
                   <div className="text-right">
                     <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
@@ -1533,6 +1553,14 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                     {s.upi_id && <p>UPI: {s.upi_id}</p>}
                   </div>
                 )}
+
+                <div className="flex items-end justify-between pt-4 border-t border-slate-200 text-xs text-slate-500">
+                  <p>{s.invoice_footer || 'Thank you for your business!'}</p>
+                  <div className="text-right">
+                    <p className="font-semibold text-slate-700">For {s.business_name}</p>
+                    <p className="mt-4 border-t border-slate-300 pt-1">Authorized Signatory</p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

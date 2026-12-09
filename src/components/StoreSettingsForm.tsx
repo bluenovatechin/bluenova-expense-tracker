@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useWorkspaceRefresh } from '@/components/WorkspaceContext';
-import { Building2, Check } from 'lucide-react';
+import { useWorkspaceMutate } from '@/components/WorkspaceContext';
+import { Building2, Check, Upload } from 'lucide-react';
+import { toast } from '@/components/ui';
 import { useUnsavedGuard } from '@/lib/ux-safety';
 import type { WorkspaceSnapshot } from '@/types/domain';
 
 export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot }) {
-  const refreshWorkspace = useWorkspaceRefresh();
+  const mutateWorkspace = useWorkspaceMutate();
   const isAdmin = snapshot.currentUser.role === 'ADMIN';
   const s = snapshot.storeProfile;
 
@@ -21,6 +22,8 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
   const [address, setAddress] = useState(s.address || '');
   const [bankDetails, setBankDetails] = useState(s.bank_details || '');
   const [upiId, setUpiId] = useState(s.upi_id || '');
+  const [logoUrl, setLogoUrl] = useState(s.logo_url || '');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -31,6 +34,25 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
     bankDetails !== (s.bank_details || '') ||
     upiId !== (s.upi_id || '');
   useUnsavedGuard(isDirty);
+
+  async function handleLogoUpload(file: File | null) {
+    if (!file) return;
+    setUploadingLogo(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folderHint', 'store-logo');
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Logo upload failed');
+      setLogoUrl(`/api/files/${data.id}`);
+      toast.success('Logo uploaded — click Save Store Profile to apply');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Logo upload failed');
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -52,14 +74,20 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
           address,
           bank_details: bankDetails,
           upi_id: upiId,
+          logo_url: logoUrl,
         }),
       });
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.error || 'Failed to update store profile');
       }
+      const updated = await res.json();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        storeProfile: updated,
+      }));
       setSavedMsg('Store profile saved.');
-      await refreshWorkspace();
+      toast.success('Store profile saved');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error');
     } finally {
@@ -94,7 +122,32 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
       >
         <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
           <Building2 className="h-4 w-4 text-slate-700" />
-          <h3 className="font-semibold text-slate-900">Business Identity</h3>
+          <h3 className="font-semibold text-slate-900">Business Identity &amp; Store Logo</h3>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 pb-2">
+          <img
+            src={logoUrl || '/logo.png'}
+            alt="Store Logo"
+            className="h-14 w-14 rounded-xl object-contain border border-slate-200 bg-slate-50 p-1"
+          />
+          {isAdmin && (
+            <div className="space-y-1">
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                <Upload className="h-3.5 w-3.5" />
+                {uploadingLogo ? 'Uploading...' : 'Upload Store Logo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleLogoUpload(e.target.files?.[0] || null)}
+                />
+              </label>
+              <p className="text-[11px] text-slate-500">
+                Shown on printed Client Tax / GST Invoices.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

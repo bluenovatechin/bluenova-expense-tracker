@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS store_profiles (
   bank_details TEXT,
   upi_id TEXT,
   invoice_footer TEXT,
+  logo_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
