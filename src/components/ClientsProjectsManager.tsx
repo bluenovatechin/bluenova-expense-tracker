@@ -314,11 +314,15 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
         }),
       });
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to record payment');
+      const created = await res.json();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        ledgerEntries: [created, ...prev.ledgerEntries],
+      }));
       toast.success('Client payment confirmed and added to Ledger');
       setPaymentProject(null);
       setPayAmount('');
       setPayNotes('');
-      await refreshWorkspace();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to confirm payment');
     } finally {
@@ -482,6 +486,65 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
         })}
       </div>
 
+      {/* Clients Directory */}
+      <div className="rounded-xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+          <h3 className="font-semibold text-slate-900 text-sm">
+            Clients Directory ({snapshot.clients.length})
+          </h3>
+          <span className="text-xs text-slate-500">
+            Select a client below when creating a project
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                <th className="py-2.5 px-4">Store / Company &amp; Client</th>
+                <th className="py-2.5 px-4">Contact</th>
+                <th className="py-2.5 px-4">Platform</th>
+                <th className="py-2.5 px-4 text-right">Projects</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {snapshot.clients.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-6 text-center text-xs text-slate-500">
+                    No clients added yet. Use the Add Client form below.
+                  </td>
+                </tr>
+              ) : (
+                snapshot.clients.map((c) => {
+                  const projCount = snapshot.projects.filter((p) => p.client_id === c.id).length;
+                  return (
+                    <tr key={c.id}>
+                      <td className="py-2.5 px-4">
+                        <p className="font-semibold text-slate-900">
+                          {c.company_name || c.name}
+                        </p>
+                        {c.company_name && (
+                          <p className="text-xs text-slate-500">{c.name}</p>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600">
+                        {c.phone || '—'}
+                        {c.email ? ` • ${c.email}` : ''}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600">
+                        {c.store_platform || '—'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-xs font-semibold text-slate-800">
+                        {projCount}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* Add Client & Add Project */}
       {canManage && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -553,10 +616,10 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 onChange={(e) => setProjClientId(e.target.value)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
               >
-                <option value="">Select Client *</option>
+                <option value="">Select Store / Client *</option>
                 {snapshot.clients.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.company_name ? `${c.company_name} (${c.name})` : c.name}
                   </option>
                 ))}
               </select>

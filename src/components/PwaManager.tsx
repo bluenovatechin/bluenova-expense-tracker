@@ -51,6 +51,10 @@ export function PwaManager() {
     }
   }
 
+  // Temporarily disabled install popup banner per user preference;
+  // service worker registration above remains active for browser install icon.
+  return null;
+
   if (dismissed || (!deferredPrompt && !showIosHint)) {
     return null;
   }
