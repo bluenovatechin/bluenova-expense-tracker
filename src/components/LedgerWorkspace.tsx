@@ -46,22 +46,30 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   const [approvalFilter, setApprovalFilter] = useState<string>('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name_asc' | 'name_desc' | 'amount_desc' | 'amount_asc'>('newest');
+  const [receiptFilter, setReceiptFilter] = useState<'ALL' | 'WITH_RECEIPT' | 'NO_RECEIPT'>('ALL');
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [pendingArchiveIds, setPendingArchiveIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<LedgerEntry | null>(null);
 
+  const bankAccounts = useMemo(
+    () =>
+      Array.isArray(snapshot.storeProfile.bank_accounts) &&
+      snapshot.storeProfile.bank_accounts.length > 0
+        ? snapshot.storeProfile.bank_accounts
+        : ['Company Bank'],
+    [snapshot.storeProfile.bank_accounts]
+  );
+
   // Form State
   const [entryType, setEntryType] = useState<EntryType>('DEBIT');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
-  const [taxAmount, setTaxAmount] = useState('');
-  const [currencyCode, setCurrencyCode] = useState(currency);
-  const [exchangeRate, setExchangeRate] = useState('1');
   const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [categoryId, setCategoryId] = useState('');
   const [paymentMode, setPaymentMode] = useState('UPI');
-  const [accountName, setAccountName] = useState('Company Bank');
+  const [accountName, setAccountName] = useState(bankAccounts[0] || 'Company Bank');
   const [isOverhead, setIsOverhead] = useState(false);
   const [clientId, setClientId] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -114,7 +122,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   );
 
   const filteredEntries = useMemo(() => {
-    return snapshot.ledgerEntries.filter((entry) => {
+    const list = snapshot.ledgerEntries.filter((entry) => {
       if (pendingArchiveIds.includes(entry.id)) return false;
       if (typeFilter !== 'ALL' && entry.type !== typeFilter) return false;
       if (teamFilter !== 'ALL' && entry.team_id !== teamFilter) return false;
@@ -128,6 +136,11 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       if (approvalFilter !== 'ALL' && entry.approval_status !== approvalFilter) return false;
       if (dateFrom && entry.entry_date < dateFrom) return false;
       if (dateTo && entry.entry_date > dateTo) return false;
+      if (receiptFilter !== 'ALL') {
+        const hasAtt = snapshot.attachments.some((a) => a.ledger_entry_id === entry.id);
+        if (receiptFilter === 'WITH_RECEIPT' && !hasAtt) return false;
+        if (receiptFilter === 'NO_RECEIPT' && hasAtt) return false;
+      }
       if (search.trim()) {
         const q = search.toLowerCase();
         const personName = snapshot.profiles.find((p) => p.id === entry.person_id)?.full_name || '';
@@ -140,8 +153,18 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       }
       return true;
     });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'oldest') return a.entry_date.localeCompare(b.entry_date);
+      if (sortBy === 'name_asc') return a.title.localeCompare(b.title);
+      if (sortBy === 'name_desc') return b.title.localeCompare(a.title);
+      if (sortBy === 'amount_desc') return Number(b.amount) - Number(a.amount);
+      if (sortBy === 'amount_asc') return Number(a.amount) - Number(b.amount);
+      return b.entry_date.localeCompare(a.entry_date);
+    });
   }, [
     snapshot.ledgerEntries,
+    snapshot.attachments,
     snapshot.profiles,
     snapshot.teams,
     snapshot.clients,
@@ -153,6 +176,8 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     approvalFilter,
     dateFrom,
     dateTo,
+    receiptFilter,
+    sortBy,
     search,
   ]);
 
@@ -221,9 +246,7 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       setAmount('');
       setDescription('');
     }
-    setTaxAmount('');
-    setCurrencyCode(currency);
-    setExchangeRate('1');
+    setAccountName(bankAccounts[0] || 'Company Bank');
     setCustomData({});
     setSelectedFile(null);
     setErrorMsg('');
@@ -235,9 +258,6 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     setEntryType(entry.type);
     setTitle(entry.title);
     setAmount(String(entry.amount));
-    setTaxAmount(entry.tax_amount ? String(entry.tax_amount) : '');
-    setCurrencyCode(entry.currency_code || currency);
-    setExchangeRate(String(entry.exchange_rate || 1));
     setEntryDate(entry.entry_date);
     setCategoryId(entry.category_id || '');
     setPaymentMode(entry.payment_mode);
@@ -262,7 +282,6 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
             id: editingEntry.id,
             title,
             amount: Number(amount),
-            tax_amount: Number(taxAmount) || 0,
             entry_date: entryDate,
             payment_mode: paymentMode,
             payment_status: paymentStatus,
@@ -278,7 +297,6 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                   ...item,
                   title: title.trim(),
                   amount: Number(amount),
-                  tax_amount: Number(taxAmount) || 0,
                   entry_date: entryDate,
                   payment_mode: paymentMode,
                   payment_status: paymentStatus,
@@ -299,9 +317,6 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
           type: entryType,
           title,
           amount: Number(amount),
-          tax_amount: Number(taxAmount) || 0,
-          currency_code: currencyCode,
-          exchange_rate: Number(exchangeRate) || 1,
           entry_date: entryDate,
           category_id: categoryId || null,
           payment_mode: paymentMode,
@@ -625,6 +640,41 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
             title="To date"
             className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
           />
+
+          <select
+            value={receiptFilter}
+            onChange={(e) =>
+              setReceiptFilter(e.target.value as 'ALL' | 'WITH_RECEIPT' | 'NO_RECEIPT')
+            }
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+          >
+            <option value="ALL">All Bills</option>
+            <option value="WITH_RECEIPT">With Receipt</option>
+            <option value="NO_RECEIPT">No Receipt</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(
+                e.target.value as
+                  | 'newest'
+                  | 'oldest'
+                  | 'name_asc'
+                  | 'name_desc'
+                  | 'amount_desc'
+                  | 'amount_asc'
+              )
+            }
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white font-medium"
+          >
+            <option value="newest">Sort: Newest First</option>
+            <option value="oldest">Sort: Oldest First</option>
+            <option value="name_asc">Sort: Name (A → Z)</option>
+            <option value="name_desc">Sort: Name (Z → A)</option>
+            <option value="amount_desc">Sort: Amount (High → Low)</option>
+            <option value="amount_asc">Sort: Amount (Low → High)</option>
+          </select>
         </div>
       </div>
 
@@ -912,14 +962,20 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Title / Purpose *
+                    {entryType === 'DEBIT'
+                      ? 'Name (Whom money was given to / Purpose) *'
+                      : 'Name (Who paid / Received from) *'}
                   </label>
                   <input
                     type="text"
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Petrol for Client Shoot / 50% Retainer Payment"
+                    placeholder={
+                      entryType === 'DEBIT'
+                        ? 'e.g. Rohan (Petrol for Shoot) / Office Rent'
+                        : 'e.g. UrbanCraft Store / Chiragbhai Advance'
+                    }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -990,14 +1046,18 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Paid From / Received Into (Wallet)
+                    Paid From / Received Into (Bank / Wallet)
                   </label>
                   <select
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                   >
-                    <option value="Company Bank">Company Bank</option>
+                    {bankAccounts.map((bank) => (
+                      <option key={bank} value={bank}>
+                        {bank}
+                      </option>
+                    ))}
                     <option value="Petty Cash Wallet">Employee Petty Cash Wallet</option>
                     <option value="Cash Counter">Cash Counter</option>
                   </select>
@@ -1024,49 +1084,6 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                     <option value="PENDING">Pending</option>
                     <option value="PARTIAL">Partial</option>
                   </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Tax / GST ({currency})
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={taxAmount}
-                    onChange={(e) => setTaxAmount(e.target.value)}
-                    placeholder={`Enter amount (${currency})`}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Currency &amp; Rate
-                  </label>
-                  <div className="flex gap-2">
-                    <select
-                      value={currencyCode}
-                      onChange={(e) => setCurrencyCode(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm bg-white"
-                    >
-                      <option value="INR">INR</option>
-                      <option value="USD">USD</option>
-                      <option value="AED">AED</option>
-                      <option value="EUR">EUR</option>
-                      <option value="GBP">GBP</option>
-                    </select>
-                    <input
-                      type="number"
-                      step="0.0001"
-                      min="0.0001"
-                      value={exchangeRate}
-                      onChange={(e) => setExchangeRate(e.target.value)}
-                      title="Exchange rate to base currency"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
                 </div>
               </div>
 

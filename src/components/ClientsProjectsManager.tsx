@@ -62,6 +62,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const [invoiceProject, setInvoiceProject] = useState<Project | null>(null);
   const [invoiceEntryId, setInvoiceEntryId] = useState<string>('ALL');
   const [invoicePaperSize, setInvoicePaperSize] = useState<'A4' | 'Letter' | 'A5'>('A4');
+  const [manualGst, setManualGst] = useState<string>('0');
 
   // Active Project Drawer (Allocations, Notes, Payment Request, Reminder)
   const [activeProject, setActiveProject] = useState<Project | null>(null);
@@ -1404,12 +1405,13 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
 
         const invDate = selectedBill ? selectedBill.entry_date : new Date().toISOString().slice(0, 10);
         const subtotal = selectedBill ? Number(selectedBill.amount) : pnl.budget;
-        const billTax = selectedBill
-          ? Number(selectedBill.tax_amount || 0)
-          : projectCredits.reduce((sum, e) => sum + Number(e.tax_amount || 0), 0);
-        const netBase = Math.max(0, subtotal - billTax);
+        const billTax = Math.max(0, Number(manualGst) || 0);
+        const netBase = subtotal;
+        const invoiceTotal = subtotal + billTax;
         const paidOnThisInvoice = selectedBill ? Number(selectedBill.amount) : pnl.creditsReceived;
-        const balanceDue = selectedBill ? 0 : pnl.pendingBalance;
+        const balanceDue = selectedBill
+          ? Math.max(0, invoiceTotal - paidOnThisInvoice)
+          : Math.max(0, pnl.pendingBalance + billTax);
 
         return (
           <div
@@ -1447,6 +1449,17 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                       </option>
                     ))}
                   </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={manualGst}
+                    onChange={(e) => setManualGst(e.target.value)}
+                    placeholder="Manual GST (₹)"
+                    aria-label="Manual GST amount"
+                    title="Optional manual GST amount for this invoice"
+                    className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-medium"
+                  />
                   <select
                     value={invoicePaperSize}
                     onChange={(e) => setInvoicePaperSize(e.target.value as 'A4' | 'Letter' | 'A5')}
@@ -1585,7 +1598,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                       <td className="py-2.5 px-3 text-right">{formatMoney(netBase, currency)}</td>
                       <td className="py-2.5 px-3 text-right">{formatMoney(billTax, currency)}</td>
                       <td className="py-2.5 px-3 text-right font-semibold">
-                        {formatMoney(subtotal, currency)}
+                        {formatMoney(invoiceTotal, currency)}
                       </td>
                     </tr>
                   </tbody>
@@ -1604,7 +1617,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                     </div>
                     <div className="flex justify-between font-bold text-slate-900 pt-1.5 border-t border-slate-300 text-sm">
                       <span>Invoice Total</span>
-                      <span>{formatMoney(subtotal, currency)}</span>
+                      <span>{formatMoney(invoiceTotal, currency)}</span>
                     </div>
                     <div className="flex justify-between text-emerald-700 font-semibold">
                       <span>Amount Paid</span>
@@ -1631,7 +1644,14 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                   </div>
                   <div className="text-right">
                     <p className="font-semibold text-slate-800">For {s.business_name}</p>
-                    <p className="mt-6 border-t border-slate-400 pt-1 text-[11px]">
+                    {s.signature_url && (
+                      <img
+                        src={s.signature_url}
+                        alt="Digital Signature"
+                        className="h-12 w-28 object-contain ml-auto mt-2"
+                      />
+                    )}
+                    <p className={`${s.signature_url ? 'mt-1' : 'mt-6'} border-t border-slate-400 pt-1 text-[11px]`}>
                       Authorized Signatory
                     </p>
                   </div>

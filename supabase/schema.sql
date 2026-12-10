@@ -67,9 +67,11 @@ CREATE TABLE IF NOT EXISTS store_profiles (
   tax_id TEXT,
   currency TEXT NOT NULL DEFAULT 'INR',
   bank_details TEXT,
+  bank_accounts JSONB NOT NULL DEFAULT '[]'::jsonb,
   upi_id TEXT,
   invoice_footer TEXT,
   logo_url TEXT,
+  signature_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

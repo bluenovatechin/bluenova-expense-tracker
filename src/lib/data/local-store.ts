@@ -62,6 +62,7 @@ function createInitialSnapshot(): WorkspaceSnapshot {
       tax_id: '27AABCU9603R1ZM',
       currency: 'INR',
       bank_details: 'HDFC Bank | A/C: 50200012345678 | IFSC: HDFC0001234',
+      bank_accounts: ['Company Bank', 'HDFC Current Account'],
       upi_id: 'bluenova@hdfcbank',
       invoice_footer: 'Thank you for your business!',
       updated_at: now,

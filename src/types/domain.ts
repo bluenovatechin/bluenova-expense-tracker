@@ -20,9 +20,11 @@ export interface StoreProfile {
   tax_id?: string;
   currency: string;
   bank_details?: string;
+  bank_accounts?: string[];
   upi_id?: string;
   invoice_footer?: string;
   logo_url?: string;
+  signature_url?: string;
   updated_at: string;
 }
 
