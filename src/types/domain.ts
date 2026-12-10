@@ -73,6 +73,7 @@ export interface Project {
   billing_type: BillingType;
   budget: number;
   status: ProjectStatus;
+  team_ids?: string[];
   start_date?: string;
   end_date?: string;
   description?: string;

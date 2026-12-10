@@ -547,6 +547,7 @@ export async function createProject(input: {
   product_type?: string;
   billing_type: BillingType;
   budget: number;
+  team_ids?: string[];
   description?: string;
 }): Promise<Project> {
   if (!isSupabaseConfigured()) {
@@ -559,6 +560,7 @@ export async function createProject(input: {
       billing_type: input.billing_type,
       budget: Number(input.budget) || 0,
       status: 'ACTIVE',
+      team_ids: Array.isArray(input.team_ids) ? input.team_ids : [],
       start_date: new Date().toISOString().slice(0, 10),
       description: input.description,
       custom_data: {},
@@ -573,7 +575,11 @@ export async function createProject(input: {
   if (!supabase) throw new Error('Supabase client unavailable');
   const { data, error } = await supabase
     .from('projects')
-    .insert({ ...input, status: 'ACTIVE' })
+    .insert({
+      ...input,
+      team_ids: Array.isArray(input.team_ids) ? input.team_ids : [],
+      status: 'ACTIVE',
+    })
     .select()
     .single();
   if (error) throw error;

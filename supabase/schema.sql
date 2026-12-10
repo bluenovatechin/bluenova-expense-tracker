@@ -150,6 +150,7 @@ CREATE TABLE IF NOT EXISTS projects (
   billing_type billing_type NOT NULL DEFAULT 'ONE_TIME',
   budget NUMERIC(14, 2) NOT NULL DEFAULT 0,
   status project_status NOT NULL DEFAULT 'ACTIVE',
+  team_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   start_date DATE,
   end_date DATE,
   description TEXT,

@@ -211,6 +211,52 @@ export function StoreSettingsForm({ snapshot }: { snapshot: WorkspaceSnapshot })
           )}
         </div>
 
+        {/* Live Invoice Header & Signature Preview */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Live Invoice Branding &amp; Signature Preview
+          </p>
+          <div className="rounded-lg bg-white border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <img
+                src={logoUrl || '/logo.png'}
+                alt="Preview Logo"
+                className="h-11 w-11 rounded-lg object-contain border border-slate-200 p-1"
+              />
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  {businessName || 'Your Business Name'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {[phone, email].filter(Boolean).join(' • ') || 'Contact details'}
+                </p>
+                {taxId && (
+                  <p className="text-[11px] font-semibold text-slate-700">
+                    GSTIN: {taxId}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-[11px] font-semibold text-slate-700">
+                For {businessName || 'Your Business'}
+              </p>
+              {signatureUrl ? (
+                <img
+                  src={signatureUrl}
+                  alt="Signature Preview"
+                  className="h-10 w-24 object-contain ml-auto mt-1"
+                />
+              ) : (
+                <p className="text-[10px] text-slate-400 italic mt-3">No signature uploaded</p>
+              )}
+              <p className="border-t border-slate-300 pt-1 text-[10px] text-slate-500 mt-1">
+                Authorized Signatory
+              </p>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">

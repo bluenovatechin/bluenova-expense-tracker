@@ -139,6 +139,12 @@ export function AppShell({
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
 
+  const effectiveRole = previewRole || currentUser.role;
+  const pendingApprovalsCount = useMemo(() => {
+    if (!workspace || !['ADMIN', 'MANAGER'].includes(effectiveRole)) return 0;
+    return workspace.ledgerEntries.filter((e) => e.approval_status === 'SUBMITTED').length;
+  }, [workspace, effectiveRole]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -542,6 +548,16 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {pendingApprovalsCount > 0 && (
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                title="Pending staff expense/credit approvals"
+              >
+                <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                <span>{pendingApprovalsCount} Pending</span>
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => {

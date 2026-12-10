@@ -22,6 +22,7 @@ export async function POST(request: Request) {
       product_type: body.product_type?.trim() || undefined,
       billing_type: body.billing_type || 'ONE_TIME',
       budget: Number(body.budget) || 0,
+      team_ids: Array.isArray(body.team_ids) ? body.team_ids : [],
       description: body.description?.trim(),
     });
 
@@ -57,6 +58,7 @@ export async function PUT(request: Request) {
       billing_type: body.billing_type,
       budget: Number(body.budget) || 0,
       status: body.status,
+      ...(Array.isArray(body.team_ids) ? { team_ids: body.team_ids } : {}),
       description: body.description?.trim() || '',
     });
 

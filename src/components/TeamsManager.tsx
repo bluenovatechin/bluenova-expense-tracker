@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useWorkspaceMutate, useWorkspaceRefresh } from '@/components/WorkspaceContext';
-import { Eye, EyeOff, Pencil, Plus, Trash2, Users, UserPlus, Wallet } from 'lucide-react';
+import { Eye, EyeOff, FileText, Pencil, Plus, Trash2, Users, UserPlus, Wallet, X } from 'lucide-react';
 import { computePettyCashBalances } from '@/lib/analytics';
 import { formatMoney } from '@/lib/format';
 import { toast } from '@/components/ui';
@@ -37,6 +37,7 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const [advAmount, setAdvAmount] = useState('');
   const [advNotes, setAdvNotes] = useState('');
   const [savingAdv, setSavingAdv] = useState(false);
+  const [statementPerson, setStatementPerson] = useState<Profile | null>(null);
   const [msg, setMsg] = useState('');
 
   const pettyCashBalances = useMemo(
@@ -631,7 +632,15 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                 return (
                   <tr key={m.id}>
                     <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900">{m.full_name}</p>
+                      <button
+                        type="button"
+                        onClick={() => setStatementPerson(m)}
+                        className="font-semibold text-slate-900 hover:text-blue-600 text-left inline-flex items-center gap-1.5"
+                        title="View person's ledger & project expenses"
+                      >
+                        {m.full_name}
+                        <FileText className="h-3.5 w-3.5 text-slate-400" />
+                      </button>
                       <p className="text-xs text-slate-500">
                         {m.designation || 'Team Member'} • {m.email}
                         {m.salary_date ? ` • Salary Date: ${m.salary_date}` : ''}
@@ -759,6 +768,121 @@ export function TeamsManager({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           )}
         </div>
       </div>
+
+      {/* Per-Person Ledger & Project Spend Statement Modal */}
+      {statementPerson && (() => {
+        const personEntries = snapshot.ledgerEntries.filter(
+          (e) =>
+            e.approval_status !== 'REJECTED' &&
+            (e.person_id === statementPerson.id || e.created_by === statementPerson.id)
+        );
+        const personAllocs = snapshot.salaryAllocations.filter(
+          (a) => a.person_id === statementPerson.id
+        );
+        const totalDebits = personEntries
+          .filter((e) => e.type === 'DEBIT')
+          .reduce((s, e) => s + Number(e.amount), 0);
+        const totalCredits = personEntries
+          .filter((e) => e.type === 'CREDIT' && e.payment_status === 'PAID')
+          .reduce((s, e) => s + Number(e.amount), 0);
+        const totalAllocated = personAllocs.reduce((s, a) => s + Number(a.allocated_amount), 0);
+        const wallet = pettyCashBalances.find((b) => b.personId === statementPerson.id);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {statementPerson.full_name} — Expense &amp; Ledger Statement
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {statementPerson.designation || statementPerson.role} • {statementPerson.email}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStatementPerson(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                    <p className="text-slate-500">Debits / Spent</p>
+                    <p className="font-bold text-rose-700 mt-0.5">
+                      {formatMoney(totalDebits, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                    <p className="text-slate-500">Credits Logged</p>
+                    <p className="font-bold text-emerald-700 mt-0.5">
+                      {formatMoney(totalCredits, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                    <p className="text-slate-500">Project Allocations</p>
+                    <p className="font-bold text-indigo-700 mt-0.5">
+                      {formatMoney(totalAllocated, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                    <p className="text-slate-500">Wallet Balance</p>
+                    <p className="font-bold text-slate-900 mt-0.5">
+                      {formatMoney(wallet?.remainingBalance || 0, currency)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Ledger Entries ({personEntries.length})
+                  </h4>
+                  {personEntries.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-lg">
+                      No ledger entries recorded for {statementPerson.full_name} yet.
+                    </p>
+                  ) : (
+                    personEntries.map((entry) => {
+                      const proj = snapshot.projects.find((p) => p.id === entry.project_id);
+                      const creator = snapshot.profiles.find((p) => p.id === entry.created_by);
+                      return (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-800">{entry.title}</p>
+                            <p className="text-slate-500">
+                              {entry.entry_date} • {entry.account_name}
+                              {proj ? ` • ${proj.name}` : ''}
+                              {creator ? ` • Logged by ${creator.full_name}` : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-bold shrink-0 ${
+                              entry.type === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {entry.type === 'CREDIT' ? '+' : '-'}
+                            {formatMoney(entry.amount, currency)}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

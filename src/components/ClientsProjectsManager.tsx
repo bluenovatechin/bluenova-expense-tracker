@@ -46,6 +46,9 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const [clientEmail, setClientEmail] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [storePlatform, setStorePlatform] = useState('');
+  const [createWithProject, setCreateWithProject] = useState(false);
+  const [quickProjName, setQuickProjName] = useState('');
+  const [quickBudget, setQuickBudget] = useState('');
   const [savingClient, setSavingClient] = useState(false);
 
   // Add / Edit Project Form
@@ -57,7 +60,9 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
   const [billingType, setBillingType] = useState<BillingType>('ONE_TIME');
   const [projStatus, setProjStatus] = useState<ProjectStatus>('ACTIVE');
   const [budget, setBudget] = useState('');
+  const [projTeamIds, setProjTeamIds] = useState<string[]>([]);
   const [projDesc, setProjDesc] = useState('');
+  const [showAllStaffAlloc, setShowAllStaffAlloc] = useState(false);
   const [savingProj, setSavingProj] = useState(false);
   const [invoiceProject, setInvoiceProject] = useState<Project | null>(null);
   const [invoiceEntryId, setInvoiceEntryId] = useState<string>('ALL');
@@ -114,6 +119,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     setBillingType(p.billing_type);
     setProjStatus(p.status);
     setBudget(String(p.budget || ''));
+    setProjTeamIds(Array.isArray(p.team_ids) ? p.team_ids : []);
     setProjDesc(p.description || '');
   }
 
@@ -174,17 +180,39 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       });
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to add client');
       const created = await res.json();
+      let createdProject: Project | null = null;
+      if (createWithProject && quickProjName.trim() && created?.id) {
+        const projRes = await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: created.id,
+            name: quickProjName.trim(),
+            product_type: productType === 'Another' ? customProductType.trim() || 'Custom Service' : productType,
+            billing_type: billingType,
+            budget: Number(quickBudget) || 0,
+            team_ids: projTeamIds,
+          }),
+        });
+        if (projRes.ok) {
+          createdProject = await projRes.json();
+        }
+      }
       setClientName('');
       setCompanyName('');
       setClientEmail('');
       setClientPhone('');
       setStorePlatform('');
+      setCreateWithProject(false);
+      setQuickProjName('');
+      setQuickBudget('');
       if (created?.id) setProjClientId(created.id);
       mutateWorkspace((prev) => ({
         ...prev,
         clients: [...prev.clients, created],
+        projects: createdProject ? [createdProject, ...prev.projects] : prev.projects,
       }));
-      toast.success('Client saved');
+      toast.success(createdProject ? 'Client & first project saved' : 'Client saved');
     } catch (err) {
       const m = err instanceof Error ? err.message : 'Error';
       setErrorMsg(m);
@@ -242,6 +270,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
             billing_type: billingType,
             status: projStatus,
             budget: Number(budget) || 0,
+            team_ids: projTeamIds,
             description: projDesc,
           }),
         });
@@ -257,6 +286,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                   billing_type: billingType,
                   status: projStatus,
                   budget: Number(budget) || 0,
+                  team_ids: projTeamIds,
                   description: projDesc.trim(),
                 }
               : p
@@ -266,6 +296,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
         setProjName('');
         setCustomProductType('');
         setBudget('');
+        setProjTeamIds([]);
         setProjDesc('');
         toast.success('Project updated');
         return;
@@ -280,6 +311,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
           product_type: resolvedProductType,
           billing_type: billingType,
           budget: Number(budget) || 0,
+          team_ids: projTeamIds,
           description: projDesc,
         }),
       });
@@ -288,6 +320,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       setProjName('');
       setCustomProductType('');
       setBudget('');
+      setProjTeamIds([]);
       setProjDesc('');
       mutateWorkspace((prev) => ({
         ...prev,
@@ -429,9 +462,10 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
     setTimeout(() => setCopiedMsg(false), 2500);
   }
 
-  async function handleConfirmPayment(e: React.FormEvent) {
+  async function handleConfirmPayment(e: React.FormEvent, openInvoiceAfter = false) {
     e.preventDefault();
     if (!paymentProject) return;
+    const targetProject = paymentProject;
     setSavingPayment(true);
     try {
       const creditCategory = snapshot.categories.find(
@@ -442,14 +476,14 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: 'CREDIT',
-          title: `Payment received — ${paymentProject.name}`,
+          title: `Payment received — ${targetProject.name}`,
           amount: Number(payAmount),
           entry_date: payDate,
           category_id: creditCategory?.id || null,
           payment_mode: payMode,
-          account_name: payMode === 'Cash' ? 'Petty Cash' : 'Company Bank',
-          client_id: paymentProject.client_id,
-          project_id: paymentProject.id,
+          account_name: payMode === 'Cash' ? 'Cash Counter' : (snapshot.storeProfile.bank_accounts?.[0] || 'Company Bank'),
+          client_id: targetProject.client_id,
+          project_id: targetProject.id,
           is_overhead: false,
           payment_status: 'PAID',
           description: payNotes.trim() || 'Client payment confirmed from Projects view',
@@ -465,6 +499,11 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
       setPaymentProject(null);
       setPayAmount('');
       setPayNotes('');
+      if (openInvoiceAfter) {
+        setInvoiceProject(targetProject);
+        setInvoiceEntryId(created?.id || 'ALL');
+        setManualGst('0');
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to confirm payment');
     } finally {
@@ -522,13 +561,48 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                   </p>
                 </div>
 
-                {pnl.isOverBudgetAlert && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    {pnl.budgetUsedPercent.toFixed(0)}% Budget Used
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${
+                      pnl.pendingBalance <= 0 && pnl.budget > 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : pnl.creditsReceived > 0
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {pnl.pendingBalance <= 0 && pnl.budget > 0
+                      ? 'Paid'
+                      : pnl.creditsReceived > 0
+                      ? 'Partial'
+                      : 'Unpaid'}
                   </span>
-                )}
+                  {pnl.isOverBudgetAlert && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {pnl.budgetUsedPercent.toFixed(0)}% Budget Used
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {(project.team_ids?.length || 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-slate-500 font-medium">Teams:</span>
+                  {project.team_ids?.map((tid) => {
+                    const team = snapshot.teams.find((t) => t.id === tid);
+                    if (!team) return null;
+                    return (
+                      <span
+                        key={tid}
+                        className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
+                      >
+                        {team.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 rounded-lg p-3">
                 <div>
@@ -800,6 +874,40 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
+            {!editingClientId && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createWithProject}
+                    onChange={(e) => setCreateWithProject(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  Also create their first Project now (1-step setup)
+                </label>
+                {createWithProject && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <input
+                      type="text"
+                      required={createWithProject}
+                      value={quickProjName}
+                      onChange={(e) => setQuickProjName(e.target.value)}
+                      placeholder="First Project Name *"
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={quickBudget}
+                      onChange={(e) => setQuickBudget(e.target.value)}
+                      placeholder={`Project Budget (${currency})`}
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="submit"
               disabled={savingClient}
@@ -902,6 +1010,37 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 placeholder="Scope / deliverables..."
                 className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+              {snapshot.teams.length > 0 && (
+                <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Assigned Teams (optional — filters people for this project)
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {snapshot.teams.map((t) => {
+                      const checked = projTeamIds.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            setProjTeamIds((prev) =>
+                              checked ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                            )
+                          }
+                          className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
+                            checked
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {checked ? '✓ ' : '+ '}
+                          {t.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
             <button
               type="submit"
@@ -1150,20 +1289,40 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 </div>
 
                 {canManage && (
-                  <form
-                    onSubmit={handleAddAllocation}
-                    className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1"
-                  >
-                    <select
-                      value={allocPersonId}
-                      onChange={(e) => setAllocPersonId(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+                  <div className="space-y-1.5 pt-1">
+                    {(activeProject.team_ids?.length || 0) > 0 && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500">
+                          Showing members from assigned teams
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAllStaffAlloc((v) => !v)}
+                          className="text-blue-600 font-medium hover:underline"
+                        >
+                          {showAllStaffAlloc ? 'Assigned teams only' : '+ Show all staff'}
+                        </button>
+                      </div>
+                    )}
+                    <form
+                      onSubmit={handleAddAllocation}
+                      className="grid grid-cols-1 sm:grid-cols-4 gap-2"
                     >
-                      {snapshot.profiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.full_name} ({formatMoney(p.base_rate, currency)})
-                        </option>
-                      ))}
+                      <select
+                        value={allocPersonId}
+                        onChange={(e) => setAllocPersonId(e.target.value)}
+                        className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+                      >
+                        {(showAllStaffAlloc || !(activeProject.team_ids?.length)
+                          ? snapshot.profiles
+                          : snapshot.profiles.filter(
+                              (p) => p.team_id && activeProject.team_ids?.includes(p.team_id)
+                            )
+                        ).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.full_name} ({formatMoney(p.base_rate, currency)})
+                          </option>
+                        ))}
                     </select>
                     <input
                       type="number"
@@ -1195,7 +1354,8 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                       placeholder="Work note (e.g. Backend API + checkout)"
                       className="sm:col-span-4 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                     />
-                  </form>
+                    </form>
+                  </div>
                 )}
               </div>
 
@@ -1358,7 +1518,7 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setPaymentProject(null)}
@@ -1372,6 +1532,14 @@ export function ClientsProjectsManager({ snapshot }: { snapshot: WorkspaceSnapsh
                   className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {savingPayment ? 'Saving...' : 'Confirm Payment'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingPayment}
+                  onClick={(e) => handleConfirmPayment(e as unknown as React.FormEvent, true)}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {savingPayment ? 'Saving...' : 'Save & Open Invoice'}
                 </button>
               </div>
             </form>

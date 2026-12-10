@@ -70,11 +70,14 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
   const [categoryId, setCategoryId] = useState('');
   const [paymentMode, setPaymentMode] = useState('UPI');
   const [accountName, setAccountName] = useState(bankAccounts[0] || 'Company Bank');
+  const [entryScope, setEntryScope] = useState<'OFFICE' | 'PROJECT' | 'TEAM'>('PROJECT');
   const [isOverhead, setIsOverhead] = useState(false);
   const [clientId, setClientId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [teamId, setTeamId] = useState('');
   const [personId, setPersonId] = useState('');
+  const [showAllTeamsForProject, setShowAllTeamsForProject] = useState(false);
+  const [showExtraDetails, setShowExtraDetails] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<'PAID' | 'PENDING' | 'PARTIAL'>('PAID');
   const [description, setDescription] = useState('');
   const [customData, setCustomData] = useState<Record<string, unknown>>({});
@@ -105,6 +108,30 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
         : snapshot.projects,
     [snapshot.projects, clientId]
   );
+
+  const selectedProjectObj = useMemo(
+    () => snapshot.projects.find((p) => p.id === projectId) || null,
+    [snapshot.projects, projectId]
+  );
+
+  const projectAssignedTeams = useMemo(() => {
+    const assigned = selectedProjectObj?.team_ids || [];
+    if (entryScope !== 'PROJECT' || showAllTeamsForProject || assigned.length === 0) {
+      return snapshot.teams;
+    }
+    return snapshot.teams.filter((t) => assigned.includes(t.id));
+  }, [snapshot.teams, selectedProjectObj, entryScope, showAllTeamsForProject]);
+
+  const filteredPeopleForEntry = useMemo(() => {
+    if (teamId) {
+      return snapshot.profiles.filter((p) => p.team_id === teamId);
+    }
+    const assigned = selectedProjectObj?.team_ids || [];
+    if (entryScope === 'PROJECT' && !showAllTeamsForProject && assigned.length > 0) {
+      return snapshot.profiles.filter((p) => p.team_id && assigned.includes(p.team_id));
+    }
+    return snapshot.profiles;
+  }, [snapshot.profiles, teamId, selectedProjectObj, entryScope, showAllTeamsForProject]);
 
   const pettyCashBalances = useMemo(
     () =>
@@ -247,6 +274,9 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
       setDescription('');
     }
     setAccountName(bankAccounts[0] || 'Company Bank');
+    setEntryScope(isOverhead ? 'OFFICE' : 'PROJECT');
+    setShowAllTeamsForProject(false);
+    setShowExtraDetails(false);
     setCustomData({});
     setSelectedFile(null);
     setErrorMsg('');
@@ -263,6 +293,15 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
     setPaymentMode(entry.payment_mode);
     setAccountName(entry.account_name);
     setPaymentStatus(entry.payment_status);
+    setEntryScope(
+      entry.is_overhead
+        ? 'OFFICE'
+        : entry.project_id || entry.client_id
+        ? 'PROJECT'
+        : 'TEAM'
+    );
+    setShowAllTeamsForProject(true);
+    setShowExtraDetails(true);
     setDescription(entry.description || '');
     setErrorMsg('');
     setIsModalOpen(true);
@@ -507,52 +546,102 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Total Credits (In)</span>
-            <ArrowDownLeft className="h-4 w-4 text-emerald-600" />
+      {/* KPI Cards: Owner/Manager vs Clean Staff Portal */}
+      {!canApprove ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>My Wallet Balance</span>
+              <ArrowDownLeft className="h-4 w-4 text-blue-600" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-blue-700">
+              {formatMoney(selectedPersonWallet?.remainingBalance || 0, currency)}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Use &ldquo;Employee Petty Cash Wallet&rdquo; when logging an expense
+            </p>
           </div>
-          <p className="mt-2 text-2xl font-bold text-emerald-700">
-            {formatMoney(totals.credits, currency)}
-          </p>
-        </div>
 
-        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Total Debits (Out)</span>
-            <ArrowUpRight className="h-4 w-4 text-rose-600" />
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>My Pending Requests</span>
+              <Clock className="h-4 w-4 text-amber-500" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-amber-600">
+              {
+                snapshot.ledgerEntries.filter(
+                  (e) => e.approval_status === 'SUBMITTED' && (e.created_by === snapshot.currentUser.id || e.person_id === snapshot.currentUser.id)
+                ).length
+              }
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Awaiting Manager/Admin approval
+            </p>
           </div>
-          <p className="mt-2 text-2xl font-bold text-rose-700">
-            {formatMoney(totals.debits, currency)}
-          </p>
-        </div>
 
-        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Net Profit / Loss</span>
-            <FileText className="h-4 w-4 text-slate-500" />
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>My Reminders</span>
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-slate-900">
+              {snapshot.reminders.filter((r) => r.status !== 'DONE').length}
+            </p>
+            <a
+              href="/reminders"
+              className="text-[11px] font-semibold text-blue-600 hover:underline mt-1"
+            >
+              View Reminders →
+            </a>
           </div>
-          <p
-            className={`mt-2 text-2xl font-bold ${
-              totals.net >= 0 ? 'text-slate-900' : 'text-rose-700'
-            }`}
-          >
-            {formatMoney(totals.net, currency)}
-          </p>
         </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Total Credits (In)</span>
+              <ArrowDownLeft className="h-4 w-4 text-emerald-600" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-emerald-700">
+              {formatMoney(totals.credits, currency)}
+            </p>
+          </div>
 
-        <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Pending Staff Approvals</span>
-            <Clock className="h-4 w-4 text-amber-500" />
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Total Debits (Out)</span>
+              <ArrowUpRight className="h-4 w-4 text-rose-600" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-rose-700">
+              {formatMoney(totals.debits, currency)}
+            </p>
           </div>
-          <p className="mt-2 text-2xl font-bold text-amber-600">
-            {totals.pendingApprovals}
-          </p>
+
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Net Profit / Loss</span>
+              <FileText className="h-4 w-4 text-slate-500" />
+            </div>
+            <p
+              className={`mt-2 text-2xl font-bold ${
+                totals.net >= 0 ? 'text-slate-900' : 'text-rose-700'
+              }`}
+            >
+              {formatMoney(totals.net, currency)}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-white p-4 border border-slate-200 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Pending Staff Approvals</span>
+              <Clock className="h-4 w-4 text-amber-500" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-amber-600">
+              {totals.pendingApprovals}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Filters */}
       <div className="rounded-xl bg-white p-4 border border-slate-200 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
@@ -1029,23 +1118,6 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Payment Mode
-                  </label>
-                  <select
-                    value={paymentMode}
-                    onChange={(e) => setPaymentMode(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="UPI">UPI</option>
-                    <option value="Bank Transfer">Bank Transfer</option>
-                    <option value="Cash">Cash</option>
-                    <option value="Card">Card</option>
-                    <option value="Cheque">Cheque</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Paid From / Received Into (Bank / Wallet)
                   </label>
                   <select
@@ -1053,11 +1125,12 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                     onChange={(e) => setAccountName(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                   >
-                    {bankAccounts.map((bank) => (
-                      <option key={bank} value={bank}>
-                        {bank}
-                      </option>
-                    ))}
+                    {canApprove &&
+                      bankAccounts.map((bank) => (
+                        <option key={bank} value={bank}>
+                          {bank}
+                        </option>
+                      ))}
                     <option value="Petty Cash Wallet">Employee Petty Cash Wallet</option>
                     <option value="Cash Counter">Cash Counter</option>
                   </select>
@@ -1068,58 +1141,65 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                     </p>
                   )}
                 </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Payment Status
-                  </label>
-                  <select
-                    value={paymentStatus}
-                    onChange={(e) =>
-                      setPaymentStatus(e.target.value as 'PAID' | 'PENDING' | 'PARTIAL')
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="PAID">Paid</option>
-                    <option value="PENDING">Pending</option>
-                    <option value="PARTIAL">Partial</option>
-                  </select>
-                </div>
               </div>
 
-              {/* Applies To: Client Project vs Entire Office */}
+              {/* Smart 3-Way "What is this for?" Toggle */}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                    Applies To
+                    What is this for?
                   </span>
                   <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-xs font-semibold">
                     <button
                       type="button"
-                      onClick={() => setIsOverhead(false)}
-                      className={`px-3 py-1 rounded-md transition-colors ${
-                        !isOverhead ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      onClick={() => {
+                        setEntryScope('OFFICE');
+                        setIsOverhead(true);
+                        setClientId('');
+                        setProjectId('');
+                        setTeamId('');
+                        setPersonId('');
+                      }}
+                      className={`px-2.5 py-1 rounded-md transition-colors ${
+                        entryScope === 'OFFICE' ? 'bg-slate-900 text-white' : 'text-slate-600'
                       }`}
                     >
-                      Client Project / Person
+                      Office / General
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIsOverhead(true)}
-                      className={`px-3 py-1 rounded-md transition-colors ${
-                        isOverhead ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      onClick={() => {
+                        setEntryScope('PROJECT');
+                        setIsOverhead(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-md transition-colors ${
+                        entryScope === 'PROJECT' ? 'bg-slate-900 text-white' : 'text-slate-600'
                       }`}
                     >
-                      Entire Office (Overhead)
+                      Client Project
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEntryScope('TEAM');
+                        setIsOverhead(false);
+                        setClientId('');
+                        setProjectId('');
+                      }}
+                      className={`px-2.5 py-1 rounded-md transition-colors ${
+                        entryScope === 'TEAM' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Team / Staff
                     </button>
                   </div>
                 </div>
 
-                {!isOverhead && (
+                {entryScope === 'PROJECT' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Client
+                        Client / Store
                       </label>
                       <select
                         value={clientId}
@@ -1143,7 +1223,10 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                       </label>
                       <select
                         value={projectId}
-                        onChange={(e) => setProjectId(e.target.value)}
+                        onChange={(e) => {
+                          setProjectId(e.target.value);
+                          setTeamId('');
+                        }}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                       >
                         <option value="">Select Project...</option>
@@ -1157,42 +1240,61 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Team / Department
-                    </label>
-                    <select
-                      value={teamId}
-                      onChange={(e) => setTeamId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    >
-                      <option value="">Select Team...</option>
-                      {snapshot.teams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
+                {entryScope !== 'OFFICE' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Team / Department
+                          </label>
+                          {entryScope === 'PROJECT' &&
+                            (selectedProjectObj?.team_ids?.length || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllTeamsForProject((v) => !v)}
+                                className="text-[11px] font-medium text-blue-600 hover:underline"
+                              >
+                                {showAllTeamsForProject ? 'Project teams only' : '+ Show all teams'}
+                              </button>
+                            )}
+                        </div>
+                        <select
+                          value={teamId}
+                          onChange={(e) => {
+                            setTeamId(e.target.value);
+                            setPersonId('');
+                          }}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="">Select Team...</option>
+                          {projectAssignedTeams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Team Member
+                        </label>
+                        <select
+                          value={personId}
+                          onChange={(e) => setPersonId(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="">Select Person...</option>
+                          {filteredPeopleForEntry.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.full_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Team Member
-                    </label>
-                    <select
-                      value={personId}
-                      onChange={(e) => setPersonId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    >
-                      <option value="">Select Person...</option>
-                      {snapshot.profiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.full_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* Dynamic Custom Fields */}
@@ -1215,38 +1317,89 @@ export function LedgerWorkspace({ snapshot }: LedgerWorkspaceProps) {
                 </div>
               )}
 
-              {/* Notes & Local Receipt Upload */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Notes / Description
-                </label>
-                <textarea
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Optional details, invoice reference, or shoot notes..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Attach Receipt / Bill (Saved Locally to ./uploads)
-                </label>
-                <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600 hover:bg-slate-50 cursor-pointer">
-                  <Upload className="h-4 w-4 text-slate-400" />
+              {/* Collapsible Extra Details: Payment Mode, Status, Notes & Receipt */}
+              <div className="rounded-xl border border-slate-200 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setShowExtraDetails((v) => !v)}
+                  className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-xl"
+                >
                   <span>
-                    {selectedFile
-                      ? `${selectedFile.name} (${formatFileSize(selectedFile.size)})`
-                      : 'Choose image or PDF receipt (max 15 MB)'}
+                    {showExtraDetails
+                      ? 'Hide Optional Details (Mode, Status, Notes & Receipt)'
+                      : '+ Optional Details: Payment Mode, Status, Notes & Receipt'}
                   </span>
-                  <input
-                    type="file"
-                    accept="image/*,.pdf,.csv"
-                    className="hidden"
-                    onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                  />
-                </label>
+                  <span className="text-slate-400">{showExtraDetails ? '▲' : '▼'}</span>
+                </button>
+                {showExtraDetails && (
+                  <div className="p-4 pt-2 border-t border-slate-100 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Payment Mode
+                        </label>
+                        <select
+                          value={paymentMode}
+                          onChange={(e) => setPaymentMode(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="UPI">UPI</option>
+                          <option value="Bank Transfer">Bank Transfer</option>
+                          <option value="Cash">Cash</option>
+                          <option value="Card">Card</option>
+                          <option value="Cheque">Cheque</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Payment Status
+                        </label>
+                        <select
+                          value={paymentStatus}
+                          onChange={(e) =>
+                            setPaymentStatus(e.target.value as 'PAID' | 'PENDING' | 'PARTIAL')
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="PAID">Paid</option>
+                          <option value="PENDING">Pending</option>
+                          <option value="PARTIAL">Partial</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Notes / Description
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Optional details, invoice reference, or shoot notes..."
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Attach Receipt / Bill (Saved Locally to ./uploads)
+                      </label>
+                      <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600 hover:bg-slate-50 cursor-pointer">
+                        <Upload className="h-4 w-4 text-slate-400" />
+                        <span>
+                          {selectedFile
+                            ? `${selectedFile.name} (${formatFileSize(selectedFile.size)})`
+                            : 'Choose image or PDF receipt (max 15 MB)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*,.pdf,.csv"
+                          className="hidden"
+                          onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {!canApprove && !editingEntry && (
